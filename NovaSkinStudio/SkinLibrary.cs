@@ -1,4 +1,5 @@
 using Microsoft.Win32;
+using System.Text.Json;
 using System.IO.Compression;
 using System.Runtime.InteropServices;
 
@@ -37,33 +38,98 @@ internal sealed class SkinLibrary
         return Path.Combine(root, id[Prefix.Length..] + ".novaskin");
     }
 
-    internal record Entry(string Id, string Name);
+    // A bounded ZIP comment is only a catalogue hint. Never use it for identity
+    // or rendering; legacy archives have just the title here.
+    internal record Card(string Title, string Origin, string Version, string Cover)
+    {
+        const string Magic = "NOVA-CARD1:";
+        public static string Create(Skin skin, BitmapSource image)
+        {
+            double k = Math.Min(120d / image.PixelWidth, 48d / image.PixelHeight);
+            var thumb = new TransformedBitmap(image, new ScaleTransform(k, k));
+            var card = new Card(skin.Meta["name"], skin.Origin, skin.Meta["version"],
+                                Convert.ToBase64String(Pictures.Encode(thumb)));
+            return Magic + JsonSerializer.Serialize(card);
+        }
+
+        public static Card Read(string comment)
+        {
+            if (comment.StartsWith(Magic, StringComparison.Ordinal))
+            {
+                try
+                {
+                    var card = JsonSerializer.Deserialize<Card>(comment[Magic.Length..]);
+                    if (card is { Title.Length: > 0 and <= 256, Origin.Length: <= 32,
+                                  Version.Length: <= 64, Cover.Length: <= 48000 }) return card;
+                }
+                catch (JsonException) { }
+            }
+            string title = comment.Length is > 0 and <= 256 ? comment : "未命名";
+            return new(title, "本地作品", "", "");
+        }
+
+        public BitmapSource? Thumbnail()
+        {
+            if (Cover.Length == 0) return null;
+            try
+            {
+                var bytes = Convert.FromBase64String(Cover);
+                using var stream = new MemoryStream(bytes);
+                var frame = new PngBitmapDecoder(stream, BitmapCreateOptions.IgnoreColorProfile,
+                                                 BitmapCacheOption.OnDemand).Frames[0];
+                if (frame.PixelWidth <= 120 && frame.PixelHeight <= 48) return Pictures.Decode(bytes);
+            }
+            catch (Exception ex) when (ex is FormatException or IOException or NotSupportedException
+                                          or ArgumentException or InvalidDataException) { }
+            return null;
+        }
+    }
+
+    internal record Entry(string Id, string Name, string Detail, BitmapSource? Cover = null, bool Pending = false);
+
+    bool Changed(string key, ZipArchive archive)
+    {
+        var folder = Path.GetDirectoryName(Preference("NovaThemePath"));
+        var name = Path.GetFileName(folder);
+        if (name is not { Length: 65 } || !name.StartsWith(key + "-", StringComparison.Ordinal) ||
+            !Key(name[33..]) || folder != Path.Combine(Snapshots, name)) return true;
+        var entry = archive.GetEntry("manifest.yaml");
+        if (entry == null) return true;
+        using var input = entry.Open();
+        var saved = Packages.Read(input, entry.Length, 65536);
+        return !saved.SequenceEqual(Packages.ReadFile(Path.Combine(folder, "manifest.yaml"), 65536));
+    }
+
     public IEnumerable<Entry> List()
     {
-        yield return new(Default, "默认");
+        yield return new(Default, "默认", "跟随系统");
         if (!Directory.Exists(root)) yield break;
+        string active = Current;
         foreach (var path in Directory.EnumerateFiles(root, "*.novaskin").Order())
         {
             string key = Path.GetFileNameWithoutExtension(path);
             if (!Key(key)) continue;
-            string title;
+            Entry item;
             try
             {
                 using var stream = File.OpenRead(path);
                 if (stream.Length > 12 << 20) throw new InvalidDataException();
                 using var zip = new ZipArchive(stream, ZipArchiveMode.Read);
-                title = zip.Comment;
-                if (string.IsNullOrWhiteSpace(title)) title = "未命名";
+                var card = Card.Read(zip.Comment);
+                bool pending = active == Prefix + key && Changed(key, zip);
+                string version = card.Version == "" ? "" : "   v" + card.Version;
+                item = new(Prefix + key, card.Title + "  ·  " + key[..6], card.Origin + version +
+                    (pending ? "   ·   修改未应用" : ""), card.Thumbnail(), pending);
             }
             catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
             {
-                title = "无法读取";
+                item = new(Prefix + key, "无法读取  ·  " + key[..6], "本地作品");
             }
-            yield return new(Prefix + key, title + "  ·  " + key[..6]);
+            yield return item;
         }
     }
 
-    public Skin Open(string id) => Packages.Open(Archive(id));
+    public Skin Open(string id) => Packages.Open(Archive(id), local: true);
 
     public string Save(Skin skin, string? id, bool apply)
     {
@@ -110,11 +176,11 @@ internal sealed class SkinLibrary
         {
             if (id != Default)
             {
-                var skin = Open(id);
+                var data = Packages.ReadArchive(Archive(id), out _);
                 string folder = Path.Combine(Snapshots, id[Prefix.Length..] + "-" + Guid.NewGuid().ToString("N"));
                 Directory.CreateDirectory(folder);
                 next = folder;
-                Packages.WriteAndCheck(skin.Seal(), folder);
+                Packages.WriteAndCheck(data, folder);
                 path = Path.Combine(folder, "theme.yaml");
             }
             if (StudioSelectTheme(id, path) != 1)

@@ -38,6 +38,7 @@ class WeaselPanel {
   static const int AUTOREV_TIMER = 20241209;
   static const int AUTOHIDE_TIMER = 20241107;
   static const int IDLE_TIMER = 20241210;
+  static const int MOTION_TIMER = 20261213;
 
   HWND hwnd() const;
 
@@ -54,6 +55,7 @@ class WeaselPanel {
   // Nova candidate panel (nova-ui), used when the Nova schema is active.
   bool _NovaWanted() const;
   void _RefreshNova();
+  void _UpdateMotion(bool visible);
   void _NovaReposition();
   void _NovaPerform(int hit_index);
   NovaRenderer::Style _NovaStyle() const;
@@ -132,6 +134,9 @@ class WeaselPanel {
   UICallbackFunc& m_uiCallback;
   NovaActionFunc& m_novaCallback;
   NovaRenderer m_nova;
+  std::filesystem::path m_motionPath;
+  ULONGLONG m_motionElapsed = 0, m_motionStart = 0;
+  bool m_motionArmed = false;
   bool m_nova_active = false;
   bool m_nova_anchored = false;
   bool m_nova_upward = false;

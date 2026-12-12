@@ -66,7 +66,9 @@ class NovaRenderer {
   void FitMargins(double left, double top, double right, double bottom);
 
   // Paint at the render target's origin. `scale` = dpi / 96.
-  void Paint(ID2D1RenderTarget* rt, float scale, int hover) const;
+  void Paint(ID2D1RenderTarget* rt, float scale, int hover, ULONGLONG ms = 0) const;
+  UINT NextFrame(ULONGLONG ms) const;
+  bool motion_valid() const;
 
   // Index into hits, or -1. x / y are logical coordinates.
   int HitTest(double x, double y) const;

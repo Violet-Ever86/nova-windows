@@ -31,7 +31,7 @@ public partial class MainWindow
         SyncSelection(ViewedId, items);
         var active = items.Find(item => item.Id == current);
         string title = active?.Name ?? (SkinLibrary.Local(current) ? "本地快照" : "外观设置 · " + current);
-        ActiveName.Text = "正在使用：" + title;
+        ActiveName.Text = active?.Pending == true ? "修改未应用 · 仍在使用上次快照" : "正在使用：" + title;
         ActiveName.ToolTip = ActiveName.Text;
         StopWork.IsEnabled = current != SkinLibrary.Default;
     }
@@ -39,7 +39,7 @@ public partial class MainWindow
     void LibraryButtons()
     {
         var item = LibraryList.SelectedItem as SkinLibrary.Entry;
-        EditWork.IsEnabled = DeleteWork.IsEnabled = item != null && SkinLibrary.Local(item.Id);
+        CopyWorkButton.IsEnabled = EditWork.IsEnabled = DeleteWork.IsEnabled = item != null && SkinLibrary.Local(item.Id);
         UseWork.IsEnabled = item != null && (item.Id != SkinLibrary.Default || current != item.Id);
         UseWork.Content = item != null && item.Id == current && SkinLibrary.Local(item.Id) ? "重新应用" : "应用";
     }
@@ -51,6 +51,7 @@ public partial class MainWindow
         EditorActions.IsEnabled = !show;
         if (!show) return;
         timer.Stop();
+        ClosePreview();
         editingId = null;
         dirty = false;
         undo.Clear();
@@ -91,12 +92,15 @@ public partial class MainWindow
         Report(apply ? "已保存并应用：" + SkinName.Text : "已保存到我的皮肤，未改变当前输入法外观。");
     });
 
+    void CopySelected(object sender, RoutedEventArgs e) => Guard(CopyWork);
+
     void CopyWork()
     {
         var copy = doc.Copy();
         copy.Meta["id"] = "studio-" + Guid.NewGuid().ToString("N")[..8];
         copy.Meta["name"] += " · 副本";
         copy.Meta["version"] = "1.0.0";
+        copy.Origin = "作品副本";
         LoadSkin(copy, true);
     }
 

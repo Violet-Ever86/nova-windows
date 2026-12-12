@@ -27,6 +27,10 @@ public partial class MainWindow : Window
         if (importers.Count == 0)
             ExtensionsBtn.ToolTip = "可在 Nova 插件市场安装并启用皮肤导入插件";
         timer.Tick += (_, _) => Render();
+        playback.Tick += (_, _) => DrawMotion();
+        StateChanged += (_, _) => UpdatePlayback();
+        EditorView.IsVisibleChanged += (_, _) => UpdatePlayback();
+        Closed += (_, _) => ClosePreview();
         Sample.SelectionChanged += (_, _) => Schedule();
         Scale.SelectionChanged += (_, _) => Schedule();
         Limit.ValueChanged += (_, _) => Schedule();
@@ -157,15 +161,15 @@ public partial class MainWindow : Window
 
     void Export(object? sender, RoutedEventArgs? e) => Guard(() =>
     {
-        timer.Stop();
-        Packages.Run(doc.Seal(), -2);
+        var share = ShareCopy(doc);
+        if (!ReviewShare(share)) return;
         var dialog = new SaveFileDialog
         {
-            Filter = "Nova 图片皮肤|*.novaplugin", DefaultExt = ".novaplugin",
-            FileName = doc.Meta["id"] + ".novaplugin"
+            Filter = "工坊分享包|*.novaskin|兼容主题包|*.novaplugin", DefaultExt = ".novaskin",
+            FileName = share.Meta["id"]
         };
         if (dialog.ShowDialog(this) != true) return;
-        Packages.Save(doc, dialog.FileName);
+        Packages.Save(share, dialog.FileName);
         Report("已导出并通过原生回读校验 · " + dialog.FileName);
     });
 
@@ -224,14 +228,21 @@ public partial class MainWindow : Window
 
     void ChooseImage(int index) => Guard(() =>
     {
-        var dialog = new OpenFileDialog { Filter = "透明图片|*.png" };
+        var dialog = new OpenFileDialog { Filter = "皮肤图片（PNG、GIF）|*.png;*.gif" };
         if (dialog.ShowDialog(this) != true) return;
         var bytes = Packages.ReadFile(dialog.FileName, 8 << 20);
-        var png = Pictures.Decode(bytes);
-        int w = png.PixelWidth, h = png.PixelHeight;
+        ImportImage(index, bytes);
+    });
+
+    void ImportImage(int index, byte[] bytes)
+    {
         string key = "art-" + Guid.NewGuid().ToString("N")[..10] + ".png";
         var next = doc.Copy();
-        next.Assets.Add(key, bytes);
+        if (bytes.AsSpan().StartsWith("GIF"u8))
+            foreach (var asset in GifImport.Decode(bytes, key)) next.Assets.Add(asset.Key, asset.Value);
+        else next.Assets.Add(key, bytes);
+        var png = Pictures.Decode(next.Assets[key]);
+        int w = png.PixelWidth, h = png.PixelHeight;
         if (index == FramePage)
         {
             string old = next.Frame;
@@ -255,7 +266,7 @@ public partial class MainWindow : Window
         }
         Packages.Run(next.Seal(), -2);
         Edit(() => { doc = next; page = index; });
-    });
+    }
 
     void MoveUp(object sender, RoutedEventArgs e) => Move(-1);
     void MoveDown(object sender, RoutedEventArgs e) => Move(1);

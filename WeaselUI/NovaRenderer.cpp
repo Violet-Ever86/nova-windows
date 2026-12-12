@@ -321,7 +321,15 @@ bool NovaRenderer::BuildContent(IDWriteFactory* dwrite,
   return true;
 }
 
-void NovaRenderer::Paint(ID2D1RenderTarget* rt, float scale, int hover) const {
+UINT NovaRenderer::NextFrame(ULONGLONG ms) const {
+  return has_skin() ? impl_->skin->NextFrame(ms) : 0;
+}
+
+bool NovaRenderer::motion_valid() const {
+  return has_skin() && impl_->skin->motion_valid();
+}
+
+void NovaRenderer::Paint(ID2D1RenderTarget* rt, float scale, int hover, ULONGLONG ms) const {
   const Impl& d = *impl_;
   if (!rt || !d.view)
     return;
@@ -349,7 +357,7 @@ void NovaRenderer::Paint(ID2D1RenderTarget* rt, float scale, int hover) const {
       rt->FillRectangle(r, brush.Get());
   };
 
-  const bool skinned = d.skin && d.skin->Paint(rt, d.decoration);
+  const bool skinned = d.skin && d.skin->Paint(rt, d.decoration, ms);
   if (skinned && d.decoration.divider_y) {
     const float edge = float(nova_ui_style_edge(&d.ui));
     const float y = *d.decoration.divider_y;

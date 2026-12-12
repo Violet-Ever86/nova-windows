@@ -4,6 +4,7 @@
 #include <wincodec.h>
 #include <charconv>
 #include <cmath>
+#include <sstream>
 
 #pragma comment(lib, "windowscodecs.lib")
 #pragma comment(lib, "ole32.lib")
@@ -116,10 +117,16 @@ bool Skin::Read(const fs::path& dir) {
       return true;
     }
     index = images_.size();
+    Image image{};
     if (!ReadFileBytes(dir / name, budget, bytes) ||
-        np::lower(hashes[name]) != np::sha256(bytes) || !Decode(bytes))
+        np::lower(hashes[name]) != np::sha256(bytes) ||
+        !Decode(bytes, image, 2048, poster_pixels_))
       return false;
     budget -= bytes.size();
+    // Damaged optional animation must not take down the static skin.
+    if (!ReadMotion(dir, name, hashes, image))
+      motion_valid_ = false;
+    images_.push_back(std::move(image));
     loaded.emplace(name, index);
     return true;
   };
@@ -187,7 +194,71 @@ bool Skin::Read(const fs::path& dir) {
   return true;
 }
 
-bool Skin::Decode(std::string& bytes) {
+bool Skin::ReadMotion(const fs::path& dir, const std::string& name,
+                      const Fields& hashes, Image& image) {
+  const auto track = name + ".motion.txt", sheet = name + ".atlas.png";
+  if (!hashes.count(track) && !hashes.count(sheet)) return true;
+  std::string data;
+  auto read = [&](const std::string& file, size_t limit) {
+    return hashes.count(file) && np::valid_file_name(file) &&
+           ReadFileBytes(dir / file, limit, data) &&
+           np::lower(hashes.at(file)) == np::sha256(data);
+  };
+  if (!read(track, 16640)) return false;
+  std::istringstream input(data);
+  input.imbue(std::locale::classic());
+  std::string magic;
+  UINT plays, count;
+  if (!(input >> magic >> plays >> count) || magic != "NOVA1" ||
+      plays > 65536 || count < 2 || count > 2048)
+    return false;
+  std::vector<UINT> ends(count);
+  UINT prev = 0;
+  for (UINT i = 0; i < count; ++i) {
+    if (!(input >> ends[i]) || ends[i] > 3600000 || ends[i] < prev + 33 ||
+        ends[i] * 30 < (i + 1) * 1000)
+      return false;
+    prev = ends[i];
+  }
+  if (input >> magic || !read(sheet, (std::min<size_t>)(8388608, motion_bytes_)))
+    return false;
+  motion_bytes_ -= data.size();
+  Bitmap atlas{};
+  if (!Decode(data, atlas, 8192, atlas_pixels_) || atlas.width % image.width ||
+      atlas.height % image.height)
+    return false;
+  const UINT cols = atlas.width / image.width;
+  if (cols > count || atlas.height / image.height != (count + cols - 1) / cols)
+    return false;
+  image.atlas = std::move(atlas);
+  image.ends = std::move(ends);
+  image.plays = plays;
+  return true;
+}
+
+size_t Skin::Image::Frame(ULONGLONG ms, UINT& delay) const {
+  delay = 0;
+  if (ends.empty()) return 0;
+  const UINT duration = ends.back();
+  if (plays && ms / duration >= plays) return ends.size() - 1;
+  const UINT t = static_cast<UINT>(ms % duration);
+  auto next = std::upper_bound(ends.begin(), ends.end(), t);
+  if (!plays || ms / duration + 1 < plays || next + 1 != ends.end())
+    delay = *next - t;
+  return next - ends.begin();
+}
+
+UINT Skin::NextFrame(ULONGLONG ms) const {
+  UINT earliest = 0;
+  for (const auto& image : images_) {
+    UINT delay;
+    image.Frame(ms, delay);
+    if (delay && (!earliest || delay < earliest)) earliest = delay;
+  }
+  return earliest;
+}
+
+bool Skin::Decode(std::string& bytes, Bitmap& image, UINT edge, size_t& remaining) {
   if (!np::starts_with(bytes, "\x89PNG\r\n\x1a\n"))
     return false;
   ComPtr<IWICImagingFactory> factory;
@@ -195,7 +266,6 @@ bool Skin::Decode(std::string& bytes) {
   ComPtr<IWICBitmapDecoder> decoder;
   ComPtr<IWICBitmapFrameDecode> frame;
   ComPtr<IWICFormatConverter> converter;
-  Image image{};
   if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr,
                               CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory))) ||
       FAILED(factory->CreateStream(&stream)) ||
@@ -207,12 +277,10 @@ bool Skin::Decode(std::string& bytes) {
       FAILED(decoder->Initialize(stream.Get(), WICDecodeMetadataCacheOnDemand)) ||
       FAILED(decoder->GetFrame(0, &frame)) ||
       FAILED(frame->GetSize(&image.width, &image.height)) ||
-      !image.width || !image.height || image.width > 2048 || image.height > 2048)
+      !image.width || !image.height || image.width > edge || image.height > edge)
     return false;
-  size_t pixels = image.width * image.height;
-  for (const auto& im : images_)
-    pixels += im.width * im.height;
-  if (pixels > 4 * 1024 * 1024 || FAILED(factory->CreateFormatConverter(&converter)) ||
+  const size_t pixels = image.width * image.height;
+  if (pixels > remaining || FAILED(factory->CreateFormatConverter(&converter)) ||
       FAILED(converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA,
                                     WICBitmapDitherTypeNone, nullptr, 0,
                                     WICBitmapPaletteTypeCustom)))
@@ -222,7 +290,7 @@ bool Skin::Decode(std::string& bytes) {
                                    static_cast<UINT>(image.pixels.size()),
                                    image.pixels.data())))
     return false;
-  images_.push_back(std::move(image));
+  remaining -= pixels;
   return true;
 }
 
@@ -329,7 +397,7 @@ Layout Skin::Arrange(const NovaUILayoutView& v, float edge, float letter_pad,
   return plan;
 }
 
-bool Skin::Paint(ID2D1RenderTarget* target, const Layout& plan) const {
+bool Skin::Paint(ID2D1RenderTarget* target, const Layout& plan, ULONGLONG ms) const {
   if (target_.Get() != target) {
     target_.Reset();
     bitmaps_.clear();
@@ -342,8 +410,23 @@ bool Skin::Paint(ID2D1RenderTarget* target, const Layout& plan) const {
                                       im.pixels.data(), im.width * 4, props, &bmp)))
         return false;
       bitmaps_.push_back(std::move(bmp));
+      im.uploaded = 0;
     }
     target_ = target;
+  }
+  // Only upload changed tiles; all nine slices and repeated copies share them.
+  for (size_t i = 0; i < images_.size(); ++i) {
+    const auto& im = images_[i];
+    UINT delay;
+    const auto frame = im.Frame(ms, delay);
+    if (frame == im.uploaded) continue;
+    const auto& atlas = im.atlas;
+    const UINT cols = atlas.width / im.width;
+    const auto offset = (frame / cols * im.height * atlas.width + frame % cols * im.width) * 4;
+    const auto src = frame ? atlas.pixels.data() + offset : im.pixels.data();
+    if (SUCCEEDED(bitmaps_[i]->CopyFromMemory(nullptr, src,
+                                             (frame ? atlas.width : im.width) * 4)))
+      im.uploaded = frame;
   }
   // Snap shared patch edges to the same physical pixel. Independent
   // antialiasing of two fractional rectangles otherwise leaves a hairline.

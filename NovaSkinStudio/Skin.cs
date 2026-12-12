@@ -15,6 +15,7 @@ namespace NovaSkinStudio;
 // Snapshots share immutable PNG bytes. Only metadata and layer order are copied.
 internal sealed class Skin
 {
+    public string Origin = "工坊创作";
     public Values Meta = new()
     {
         ["id"] = "studio-" + Guid.NewGuid().ToString("N")[..8], ["type"] = "theme",
@@ -41,7 +42,7 @@ internal sealed class Skin
 
     public Skin Copy() => new()
     {
-        Meta = new(Meta), Theme = new(Theme), Frame = Frame, Layout = Layout, Pinyin = Pinyin,
+        Origin = Origin, Meta = new(Meta), Theme = new(Theme), Frame = Frame, Layout = Layout, Pinyin = Pinyin,
         Divider = Divider, Slice = [.. Slice], Padding = [.. Padding],
         Layers = Layers.Select(x => new Values(x)).ToList(),
         Assets = new(Assets, StringComparer.OrdinalIgnoreCase)
@@ -87,7 +88,10 @@ internal sealed class Skin
 
     public void Prune(string old)
     {
-        if (old != Frame && !Layers.Any(x => x["image"] == old)) Assets.Remove(old);
+        if (old == Frame || Layers.Any(x => x["image"] == old)) return;
+        Assets.Remove(old);
+        Assets.Remove(old + ".motion.txt");
+        Assets.Remove(old + ".atlas.png");
     }
 
     public static Skin Restore(Values fields, Dictionary<string, byte[]> files)
@@ -98,7 +102,7 @@ internal sealed class Skin
             .Select(i => int.Parse(fields.GetValueOrDefault($"{key}/{i}", "0"))).ToArray();
         var s = new Skin
         {
-            Meta = Group("meta/"), Theme = Group("theme/"), Frame = fields["frame"],
+            Origin = "皮肤包", Meta = Group("meta/"), Theme = Group("theme/"), Frame = fields["frame"],
             Layout = fields.GetValueOrDefault("layout", "classic"), Pinyin = fields.GetValueOrDefault("pinyin", ""),
             Divider = fields.GetValueOrDefault("divider", ""), Slice = Edges("slice"), Padding = Edges("padding")
         };

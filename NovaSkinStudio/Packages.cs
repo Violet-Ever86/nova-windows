@@ -38,11 +38,12 @@ internal static class Packages
         }
     }
 
-    public static Skin Open(string path)
+    internal static Dictionary<string, byte[]> ReadArchive(string path, out string comment)
     {
         using var file = File.OpenRead(path);
         if (file.Length > MaxBytes) throw new InvalidDataException("主题包上限 12 MiB。");
         using var archive = new ZipArchive(file, ZipArchiveMode.Read);
+        comment = archive.Comment;
         if (archive.Entries.Count > 64) throw new InvalidDataException("包内文件太多。");
         var data = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
         int remaining = MaxBytes;
@@ -54,14 +55,25 @@ internal static class Packages
             remaining -= bytes.Length;
             if (!data.TryAdd(entry.FullName, bytes)) throw new InvalidDataException("包内文件重名。");
         }
+        CheckNames(data);
+        return data;
+    }
+
+    public static Skin Open(string path, bool local = false)
+    {
+        var data = ReadArchive(path, out var comment);
         var parsed = Run(data, -1);
-        return Skin.Restore(parsed.Fields, data);
+        var skin = Skin.Restore(parsed.Fields, data);
+        if (local) skin.Origin = SkinLibrary.Card.Read(comment).Origin;
+        return skin;
     }
 
     public static void Save(Skin s, string path, bool local = false)
     {
         var data = s.Seal();
-        Run(data, -2);
+        string comment;
+        using (var preview = Run(data, local ? 1 : -2, 300))
+            comment = local ? SkinLibrary.Card.Create(s, preview.Image!) : "";
         var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
@@ -69,7 +81,7 @@ internal static class Packages
             using (var zip = new ZipArchive(file, ZipArchiveMode.Create))
             {
                 // The library can list titles without decoding every skin. Never use this as an ID.
-                if (local) zip.Comment = s.Meta["name"];
+                if (local) zip.Comment = comment;
                 foreach (var (name, bytes) in data)
                 {
                     using var output = zip.CreateEntry(name, CompressionLevel.Optimal).Open();
@@ -84,10 +96,33 @@ internal static class Packages
         finally { File.Delete(temp); }
     }
 
-    internal sealed class Preview
+    internal sealed class Preview : IDisposable
     {
         public Dictionary<string, string> Fields = new();
         public BitmapSource? Image;
+        public int Delay;
+        internal IntPtr Handle;
+
+        public void Dispose()
+        {
+            if (Handle != IntPtr.Zero) StudioClosePreview(Handle);
+            Handle = IntPtr.Zero;
+            Delay = 0;
+        }
+
+        internal void Receive(int w, int h, IntPtr data)
+        {
+            var bitmap = Image as WriteableBitmap ?? new WriteableBitmap(w, h, 96, 96, PixelFormats.Pbgra32, null);
+            bitmap.WritePixels(new Int32Rect(0, 0, w, h), data, w * h * 4, w * 4);
+            Image = bitmap;
+        }
+
+        public void Draw(long ms)
+        {
+            if (Handle == IntPtr.Zero) return;
+            Delay = StudioFrame(Handle, ms, Receive);
+            if (Delay < 0) throw new InvalidDataException("动效预览已暂停。");
+        }
         public Rect Content;
         public List<(int Layer, Rect Bounds)> Hits = [];
     }
@@ -99,8 +134,16 @@ internal static class Packages
 
     [DllImport("NovaPreview.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
-    static extern int StudioPreview(string folder, int mode, int width, float scale,
-        Field field, Box rect, Pixels image);
+    static extern int StudioOpenPreview(string folder, int mode, int width, float scale,
+        Field field, Box rect, Pixels image, out IntPtr handle);
+
+    [DllImport("NovaPreview.dll", ExactSpelling = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
+    static extern int StudioFrame(IntPtr handle, long ms, Pixels image);
+
+    [DllImport("NovaPreview.dll", ExactSpelling = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
+    static extern void StudioClosePreview(IntPtr handle);
 
     public static Preview Run(Dictionary<string, byte[]> data, int mode, int width = 540, float scale = 1)
     {
@@ -115,7 +158,7 @@ internal static class Packages
         CheckNames(data);
         var result = new Preview();
         foreach (var (key, bytes) in data) File.WriteAllBytes(Path.Combine(folder, key), bytes);
-        int ok = StudioPreview(folder, mode, width, scale,
+        int ok = StudioOpenPreview(folder, mode, width, scale,
                 (key, value) => result.Fields[key] = value,
                 (index, x, y, w, h) =>
                 {
@@ -123,9 +166,9 @@ internal static class Packages
                     if (index < 0) result.Content = rect;
                     else result.Hits.Add((index, rect));
                 },
-                (w, h, p) => result.Image = BitmapSource.Create(w, h, 96, 96, PixelFormats.Pbgra32,
-                    null, p, w * h * 4, w * 4));
+                result.Receive, out result.Handle);
         if (ok == 0) throw new InvalidDataException(result.Fields.GetValueOrDefault("error", "校验失败"));
+        result.Delay = ok - 1;
         return result;
     }
 }

@@ -80,6 +80,12 @@ void check(const fs::path& dir) {
   std::ofstream(dir / "skin.yaml", std::ios::app) << "# stale hash\n";
   assert(!Skin::Load(entry));
   fixture(dir, config);
+  // A missing optional track must leave the v1 poster usable in the IME.
+  std::ofstream(dir / "manifest.yaml", std::ios::app)
+      << "  tile.png.motion.txt: " << nova_plugins::sha256("NOVA1 0 2 100 200") << "\n";
+  auto fallback = Skin::Load(entry);
+  assert(fallback && !fallback->motion_valid() && fallback->NextFrame(0) == 0);
+  fixture(dir, config);
   auto skin = Skin::Load(entry);
   assert(skin);
   NovaUILayoutView v{};

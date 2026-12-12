@@ -9,6 +9,44 @@ public partial class MainWindow
     const double Gutter = 14;
     readonly float[] scales = [1, 1.25f, 1.5f, 2];
     Packages.Preview? preview;
+    readonly System.Windows.Threading.DispatcherTimer playback = new();
+    readonly System.Diagnostics.Stopwatch clock = new();
+
+    void ClosePreview()
+    {
+        playback.Stop();
+        clock.Reset();
+        preview?.Dispose();
+        preview = null;
+    }
+
+    void UpdatePlayback()
+    {
+        playback.Stop();
+        if (!EditorView.IsVisible || WindowState == WindowState.Minimized || preview is not { Delay: > 0 })
+        {
+            clock.Stop();
+            return;
+        }
+        clock.Start();
+        playback.Interval = TimeSpan.FromMilliseconds(Math.Max(33, preview.Delay));
+        playback.Start();
+    }
+
+    void DrawMotion()
+    {
+        playback.Stop();
+        try
+        {
+            preview?.Draw(clock.ElapsedMilliseconds);
+            UpdatePlayback();
+        }
+        catch (Exception e)
+        {
+            preview?.Dispose();
+            Report(e.Message, true);
+        }
+    }
     double zoom = 1, gridScale;
     Point gridStart;
     byte[]? frameBytes;
@@ -44,6 +82,7 @@ public partial class MainWindow
     void Render()
     {
         timer.Stop();
+        ClosePreview();
         try
         {
             var dpi = scales[Scale.SelectedIndex];
@@ -77,11 +116,13 @@ public partial class MainWindow
                     if (hit.Layer == page) Outline(hit.Bounds, Brushes.MediumSlateBlue, false);
             }
             SaveBtn.IsEnabled = true;
-            Report($"原生预览  ·  {bmp.PixelWidth} × {bmp.PixelHeight} px     /     {doc.Layers.Count} 个装饰     /     拖动装饰定位，点击框体编辑留白");
+            UpdatePlayback();
+            string kind = preview.Delay > 0 ? "动态预览" : "原生预览";
+            Report($"{kind}  ·  {bmp.PixelWidth} × {bmp.PixelHeight} px     /     {doc.Layers.Count} 个装饰     /     拖动装饰定位，点击框体编辑留白");
         }
         catch (Exception ex)
         {
-            preview = null;
+            ClosePreview();
             Surface.Children.Clear();
             SaveBtn.IsEnabled = false;
             Report(ex.Message, true);

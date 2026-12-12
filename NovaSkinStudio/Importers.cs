@@ -114,6 +114,7 @@ internal sealed class Importer(string id, Dictionary<string, string> profile)
         s.Theme["colors/focus"] = Color("highlight", "#584AD2");
         Packages.Run(s.Seal(), -2);
         warning = string.Join("\n", notes.Distinct()) + "\n\n" + s.Meta["description"];
+        s.Origin = "导入扩展";
         return s;
     }
 }

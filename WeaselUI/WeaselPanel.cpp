@@ -131,6 +131,7 @@ HWND WeaselPanel::hwnd() const {
 }
 
 void WeaselPanel::_ClearTimers() {
+  _UpdateMotion(false);
   if (!m_hWnd)
     return;
   if (m_clickTimer) {
@@ -144,6 +145,24 @@ void WeaselPanel::_ClearTimers() {
   if (m_idleTimer) {
     ::KillTimer(m_hWnd, IDLE_TIMER);
     m_idleTimer = 0;
+  }
+}
+
+void WeaselPanel::_UpdateMotion(bool visible) {
+  const auto now = GetTickCount64();
+  if (!visible || !m_nova_active || !m_hWnd || !::IsWindowVisible(m_hWnd)) {
+    if (m_motionArmed && m_hWnd) ::KillTimer(m_hWnd, MOTION_TIMER);
+    m_motionArmed = false;
+    if (m_motionStart) m_motionElapsed += now - m_motionStart;
+    m_motionStart = 0;
+    return;
+  }
+  if (m_motionArmed) return;
+  // Use elapsed time, not tick counts. Late draws skip frames, never slow a loop.
+  const auto ms = m_motionElapsed + (m_motionStart ? now - m_motionStart : 0);
+  if (const UINT delay = m_nova.NextFrame(ms)) {
+    if (!m_motionStart) m_motionStart = now;
+    m_motionArmed = ::SetTimer(m_hWnd, MOTION_TIMER, (std::max)(33u, delay), nullptr) != 0;
   }
 }
 
@@ -337,6 +356,7 @@ void WeaselPanel::ShowWindow(int nCmdShow) {
     }
   }
   ::ShowWindow(m_hWnd, nCmdShow);
+  _UpdateMotion(nCmdShow != SW_HIDE);
   if (nCmdShow != SW_HIDE) {
     // 诊断：正常情况每个进程只记一行；窗口没显示出来或交换链没建成时会再记。
     nova_diag::LogIfChanged(
@@ -600,6 +620,7 @@ void WeaselPanel::Refresh() {
     _UpdateIdleTimer();
     return;
   }
+  _UpdateMotion(false);
   m_nova_active = false;
   m_nova_anchored = false;
   m_nova_hover = m_nova_pressed = -1;
@@ -659,6 +680,11 @@ void WeaselPanel::_RefreshNova() {
   }
   const double scale = m_pD2D->m_dpiScaleLayout;
   const NovaRenderer::Style style = _NovaStyle();
+  if (style.theme_path != m_motionPath) {
+    _UpdateMotion(false);
+    m_motionPath = style.theme_path;
+    m_motionElapsed = 0;
+  }
   if (!m_nova_anchored) {
     // Same placement rules as the Mac panel: the tree's left edge sits at the
     // start of the text; it goes above the caret when the caret is in the
@@ -690,6 +716,7 @@ void WeaselPanel::_RefreshNova() {
   IDWriteFactory* dwrite = m_pD2D->m_pWriteFactory.Get();
   const bool shown =
       m_nova.Build(dwrite, m_ctx, style, m_nova_max_width, m_nova_upward);
+  _UpdateMotion(shown);
   CSize size(1, 1);
   if (shown) {
     if (m_nova.has_skin()) {
@@ -895,7 +922,8 @@ void WeaselPanel::DoPaint() {
   m_pD2D->dc->BeginDraw();
   m_pD2D->dc->Clear(D2D1::ColorF({0.0f, 0.0f, 0.0f, 0.0f}));
   if (m_nova_active) {
-    m_nova.Paint(m_pD2D->dc.Get(), m_pD2D->m_dpiScaleLayout, m_nova_hover);
+    const auto ms = m_motionElapsed + (m_motionStart ? GetTickCount64() - m_motionStart : 0);
+    m_nova.Paint(m_pD2D->dc.Get(), m_pD2D->m_dpiScaleLayout, m_nova_hover, ms);
   } else if (!hide_candidates) {
     const bool should_draw_background =
         ((!m_ctx.empty() && !m_style.inline_preedit) ||
@@ -1774,6 +1802,14 @@ LRESULT WeaselPanel::MsgHandler(HWND hwnd,
       Refresh();
       return 0;
     case WM_TIMER:
+      if (wParam == MOTION_TIMER) {
+        ::KillTimer(m_hWnd, MOTION_TIMER);
+        if (!m_motionArmed) return 0;
+        m_motionArmed = false;
+        if (m_nova_active && ::IsWindowVisible(m_hWnd)) RedrawWindow();
+        _UpdateMotion(true);
+        return 0;
+      }
       if (wParam == AUTOREV_TIMER) {
         ::KillTimer(m_hWnd, AUTOREV_TIMER);
         m_clickTimer = 0;

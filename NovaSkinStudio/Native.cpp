@@ -40,51 +40,62 @@ struct Examples {
   }
 };
 
-bool render(weasel::NovaRenderer::Style& style, int mode, int width,
-            float scale, RectSink rect, ImageSink image) {
-  Examples example(mode);
-  style.linear = mode == 1;
-  ComPtr<IDWriteFactory> dw;
-  ComPtr<IWICImagingFactory> wic;
-  ComPtr<ID2D1Factory> factory;
-  if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
-                                 reinterpret_cast<IUnknown**>(dw.GetAddressOf()))) ||
-      FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
-                              IID_PPV_ARGS(&wic))) ||
-      FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, factory.GetAddressOf())))
-    return false;
+struct PreviewSession {
+  Examples example;
   weasel::NovaRenderer r;
-  if (!r.BuildContent(dw.Get(), &example.content, style, width, mode == 3) ||
-      !r.has_skin() || scale < 1 || scale > 2)
-    return false;
-  const int w = int(std::ceil(r.width() * scale)), h = int(std::ceil(r.height() * scale));
-  if (w <= 0 || h <= 0 || w > 8192 || h > 8192 || w * h > 16777216)
-    return false;
+  ComPtr<IDWriteFactory> dw;
   ComPtr<IWICBitmap> bitmap;
   ComPtr<ID2D1RenderTarget> rt;
-  if (FAILED(wic->CreateBitmap(w, h, GUID_WICPixelFormat32bppPBGRA,
-                               WICBitmapCacheOnLoad, &bitmap)) ||
-      FAILED(factory->CreateWicBitmapRenderTarget(
-          bitmap.Get(), D2D1::RenderTargetProperties(), &rt)))
-    return false;
-  rt->BeginDraw();
-  rt->Clear(D2D1::ColorF(0u, 0.f));
-  r.Paint(rt.Get(), scale, mode == 1 ? 1 : -1);
-  if (FAILED(rt->EndDraw()))
-    return false;
-  std::vector<BYTE> pixels(w * h * 4);
-  if (FAILED(bitmap->CopyPixels(nullptr, w * 4, UINT(pixels.size()), pixels.data())))
-    return false;
-  const float x = float(r.content_left()), y = float(r.content_top());
-  rect(-1, x, y, float(r.content_width()), float(r.content_height()));
-  for (const auto& layer : r.skin_layout()->layers) {
-    const auto& d = layer.dest;
-    if (layer.decoration >= 0)
-      rect(layer.decoration, x + d.left, y + d.top, d.right - d.left, d.bottom - d.top);
+  std::vector<BYTE> pixels;
+  int w = 0, h = 0, mode;
+  float scale;
+
+  PreviewSession(int mode, float scale) : example(mode), mode(mode), scale(scale) {}
+
+  bool Init(weasel::NovaRenderer::Style& style, int width, RectSink rect) {
+    style.linear = mode == 1;
+    ComPtr<IWICImagingFactory> wic;
+    ComPtr<ID2D1Factory> factory;
+    if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+                                   reinterpret_cast<IUnknown**>(dw.GetAddressOf()))) ||
+        FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                                IID_PPV_ARGS(&wic))) ||
+        FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, factory.GetAddressOf())))
+      return false;
+    if (!r.BuildContent(dw.Get(), &example.content, style, width, mode == 3) ||
+        !r.motion_valid() || scale < 1 || scale > 2)
+      return false;
+    w = int(std::ceil(r.width() * scale));
+    h = int(std::ceil(r.height() * scale));
+    if (w <= 0 || h <= 0 || w > 8192 || h > 8192 || w * h > 16777216)
+      return false;
+    if (FAILED(wic->CreateBitmap(w, h, GUID_WICPixelFormat32bppPBGRA,
+                                 WICBitmapCacheOnLoad, &bitmap)) ||
+        FAILED(factory->CreateWicBitmapRenderTarget(
+            bitmap.Get(), D2D1::RenderTargetProperties(), &rt)))
+      return false;
+    pixels.resize(w * h * 4);
+    const float x = float(r.content_left()), y = float(r.content_top());
+    rect(-1, x, y, float(r.content_width()), float(r.content_height()));
+    for (const auto& layer : r.skin_layout()->layers) {
+      const auto& d = layer.dest;
+      if (layer.decoration >= 0)
+        rect(layer.decoration, x + d.left, y + d.top, d.right - d.left, d.bottom - d.top);
+    }
+    return true;
   }
-  image(w, h, pixels.data());
-  return true;
-}
+
+  bool Draw(ULONGLONG ms, ImageSink image) {
+    rt->BeginDraw();
+    rt->Clear(D2D1::ColorF(0u, 0.f));
+    r.Paint(rt.Get(), scale, mode == 1 ? 1 : -1, ms);
+    if (FAILED(rt->EndDraw()) ||
+        FAILED(bitmap->CopyPixels(nullptr, w * 4, UINT(pixels.size()), pixels.data())))
+      return false;
+    image(w, h, pixels.data());
+    return true;
+  }
+};
 }  // namespace
 
 extern "C" __declspec(dllexport) int __stdcall StudioSelectTheme(
@@ -101,11 +112,23 @@ extern "C" __declspec(dllexport) int __stdcall StudioSelectTheme(
   }
 }
 
+extern "C" __declspec(dllexport) int StudioFrame(PreviewSession* session,
+    ULONGLONG ms, ImageSink image) noexcept {
+  try {
+    if (session && session->Draw(ms, image)) return int(session->r.NextFrame(ms));
+  } catch (...) {}
+  return -1;
+}
+
+extern "C" __declspec(dllexport) void StudioClosePreview(PreviewSession* session) noexcept {
+  delete session;
+}
+
 // Synchronous callbacks borrow buffers only for the duration of each call.
 // mode -1 reads an existing package, -2 validates a newly sealed one.
-extern "C" __declspec(dllexport) int StudioPreview(
+extern "C" __declspec(dllexport) int StudioOpenPreview(
     const wchar_t* folder, int mode, int width, float scale, Field field,
-    RectSink rect, ImageSink image) noexcept {
+    RectSink rect, ImageSink image, PreviewSession** handle) noexcept {
   auto fail = [&](const std::string& msg) {
     field("error", msg.c_str());
     return 0;
@@ -121,7 +144,7 @@ extern "C" __declspec(dllexport) int StudioPreview(
     if (!check.errors.empty())
       return fail(check.errors.front());
     if (check.manifest.str("type") != "theme" || check.manifest.has("settings"))
-      return fail("只支持无额外设置的静态主题。");
+      return fail("只支持无额外设置的图片主题。");
     weasel::NovaRenderer::Style style;
     style.theme_path = dir / L"theme.yaml";
     style.theme.reset(nova_ui_theme_parse(data.files.at("theme.yaml").c_str()),
@@ -131,10 +154,19 @@ extern "C" __declspec(dllexport) int StudioPreview(
     const auto problems = nova_ui_theme_problems(style.theme.get());
     if (problems && *problems)
       return fail(problems);
-    if (mode >= 0)
-      return render(style, mode, width, scale, rect, image) ? 1 :
-          fail("原生预览失败，请检查切片、装饰尺寸或图像预算。");
-    if (!weasel::skin::Skin::Load(style.theme_path))
+    *handle = nullptr;
+    if (mode >= 0) {
+      auto session = std::make_unique<PreviewSession>(mode, scale);
+      if (!session->Init(style, width, rect) || !session->Draw(0, image))
+        return fail("原生预览失败，请检查切片、装饰尺寸或图像预算。");
+      int delay = int(session->r.NextFrame(0));
+      if (delay) *handle = session.release();
+      return 1 + delay;
+    }
+    auto skinData = weasel::skin::Skin::Load(style.theme_path);
+    if (skinData && !skinData->motion_valid())
+      return fail("动效数据无效或图集总量超过 12 Mi 像素，请缩小 GIF 或减少帧数。");
+    if (!skinData)
       return fail("原生皮肤校验失败，请检查图片、切片和装饰参数。");
     if (mode == -2)
       return 1;

@@ -49,6 +49,8 @@ public partial class MainWindow
         var b = library.Save(first.Copy(), null, false);
         Check(a != b && library.List().Count() == 3 && SkinLibrary.Current == SkinLibrary.Default,
               "Independent local identity; save must not switch");
+        var card = library.List().Single(x => x.Id == a);
+        Check(card.Cover != null && card.Detail.Contains("1.0.0") && library.Open(a).Origin == first.Origin, "Library card");
         TestLibrarySelection(first, a);
         Reject(() => library.Delete(SkinLibrary.Default));
         Reject(() => library.Save(first, SkinLibrary.Default, false));
@@ -63,7 +65,10 @@ public partial class MainWindow
         before = PathNow();
         var changed = first.Copy();
         changed.Assets["spark.png"] = first.Assets[first.Frame];
+        reopened.Save(changed, b, false);
+        Check(reopened.List().Single(x => x.Id == b).Pending && PathNow() == before, "Pending snapshot");
         reopened.Save(changed, b, true);
+        Check(!reopened.List().Single(x => x.Id == b).Pending, "Applied snapshot");
         Check(SkinLibrary.Current == b && PathNow() != before &&
               File.ReadAllBytes(Path.Combine(Path.GetDirectoryName(PathNow())!, "spark.png"))
                   .SequenceEqual(first.Assets[first.Frame]), "Reapply changed image");
