@@ -281,7 +281,7 @@ STDMETHODIMP WeaselTSF::OnSetFocus(BOOL fForeground) {
       _shiftHeld = false;
       _shiftMouseClicked = false;
       m_client.FocusOut();
-      _AbortComposition();
+      _LeaveComposition();
     }
   } catch (...) {
   }
