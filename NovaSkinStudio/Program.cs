@@ -43,6 +43,7 @@ public static class PluginHost
     static int Main(string[] args)
     {
         if (args.FirstOrDefault() != "--test") return 1;
+        using var profile = new TestProfile();
         _ = new Application();
         return new MainWindow(null, []).Test(args[1..]);
     }

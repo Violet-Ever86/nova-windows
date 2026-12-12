@@ -8,9 +8,9 @@
 //   NovaTheme          主题编号，或 "auto"（跟随系统，默认）
 //   NovaThemeLight     跟随系统时浅色用哪套（默认 light）
 //   NovaThemeDark      跟随系统时深色用哪套（默认 dark）
-//   NovaThemePath      选中主题为插件时经设置页校验后的 theme.yaml
-//   路径（非插件为空） NovaThemeLightPath 浅色槽位为插件时经校验的 theme.yaml
-//   路径 NovaThemeDarkPath  深色槽位为插件时经校验的 theme.yaml 路径
+//   NovaThemePath      插件或工坊选中的 theme.yaml 路径
+//   NovaThemeLightPath 浅色槽位为插件时经校验的 theme.yaml 路径
+//   NovaThemeDarkPath  深色槽位为插件时经校验的 theme.yaml 路径
 //   NovaThemePluginPaths\<id> 设置页校验并启用后的主题插件 theme.yaml 路径
 // 主题文件：安装目录 data\nova_themes\<编号>.yaml 是自带的，用户目录
 // nova_themes\<编号>.yaml
@@ -269,9 +269,33 @@ inline std::wstring wide(const char* s) {
   return w;
 }
 
+// 工坊作品不占用普通主题或插件的命名空间。版本目录使换图也能刷新缓存。
+inline bool studio_key(const std::wstring& key) {
+  return key.size() == 32 && key.find_first_not_of(L"0123456789abcdef") == std::wstring::npos;
+}
+
+inline bool studio_id(const std::wstring& id) {
+  return id.compare(0, 7, L"studio:") == 0 && studio_key(id.substr(7));
+}
+
+inline bool studio_path(const std::wstring& id, const fs::path& path) {
+  if (!studio_id(id) || !path.is_absolute())
+    return false;
+  const auto version = path.parent_path().filename().wstring();
+  const auto root = user_dir().parent_path() / L"studio-skins" / L"active";
+  std::error_code ec;
+  return version.size() == 65 && version.substr(0, 33) == id.substr(7) + L"-" &&
+         studio_key(version.substr(33)) && path == root / version / L"theme.yaml" &&
+         fs::is_regular_file(path, ec);
+}
+
 // 编号对应的文件：用户主题目录 → 自带主题目录 →
 // 设置页校验并写入注册表的主题插件路径。都没有就返回空。
 inline fs::path path_of(const std::wstring& id) {
+  if (studio_id(id)) {
+    const fs::path path = selection_path();
+    return studio_path(id, path) ? path : fs::path();
+  }
   if (!valid_theme_id(id))
     return fs::path();
   std::error_code ec;
@@ -323,7 +347,7 @@ inline fs::path current_path() {
   const bool dark = use_auto ? system_dark() : false;
   const std::wstring id = use_auto ? (dark ? dark_id() : light_id()) : sel;
   fs::path p = path_of(id);
-  if (!p.empty())
+  if (!p.empty() || studio_id(id))
     return p;
   const std::wstring slot_path =
       use_auto ? (dark ? dark_path() : light_path()) : selection_path();
@@ -334,6 +358,20 @@ inline fs::path current_path() {
       return sp;
   }
   return fs::path();
+}
+
+// 外观页和工坊共用同一选择。只变更固定槽位，不重写跟随系统的偏好。
+inline bool apply_selection(const std::wstring& id, const std::wstring& path = L"") {
+  if (studio_id(id) && !studio_path(id, path))
+    return false;
+  const auto old_id = reg_string(HKEY_CURRENT_USER, L"NovaTheme");
+  const auto old_path = selection_path();
+  set_selection(id, path);
+  if (selection() == id && selection_path() == path &&
+      (path.empty() || paths_equal(current_path().wstring(), path)))
+    return true;
+  set_selection(old_id, old_path);
+  return false;
 }
 
 #if NOVA_THEME_HAS_UI

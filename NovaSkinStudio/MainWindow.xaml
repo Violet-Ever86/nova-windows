@@ -78,16 +78,31 @@
         <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
           <Button x:Name="UndoBtn" Content="撤销" Click="Undo" ToolTip="Ctrl + Z"/>
           <Button x:Name="RedoBtn" Content="重做" Click="Redo" ToolTip="Ctrl + Y"/>
-          <Button x:Name="SaveBtn" Content="导出皮肤  ↗" Background="{StaticResource Accent}" Foreground="White"
-                  Margin="13,0,0,0" Padding="20,8" Click="Export" ToolTip="Ctrl + S"/>
+          <Button Content="导出" Click="Export" ToolTip="导出分享包"/>
+          <Button x:Name="SaveBtn" Content="保存" Click="SaveLocal" ToolTip="保存到我的皮肤 · Ctrl + S"/>
+          <Button Content="应用皮肤" Background="{StaticResource Accent}" Foreground="White"
+                  Margin="9,0,0,0" Padding="18,8" Click="ApplyDocument" ToolTip="保存并应用正在编辑的皮肤"/>
         </StackPanel>
         <StackPanel Orientation="Horizontal">
           <Path Data="M16,0 Q18,14 32,16 Q18,18 16,32 Q14,18 0,16 Q14,14 16,0Z" Fill="{StaticResource Accent}" VerticalAlignment="Center"/>
           <TextBlock Text="星语皮肤工坊" FontSize="18" FontWeight="Bold" VerticalAlignment="Center" Margin="9,0,25,0"/>
-          <Button Content="新建" Click="New"/>
+          <Button Content="新建" Click="New" ToolTip="从工坊示例新建"/>
           <Button Content="打开皮肤" Click="Open" ToolTip="Ctrl + O"/>
           <Button x:Name="ExtensionsBtn" Content="导入扩展  ▾" Click="Extensions"/>
         </StackPanel>
+      </DockPanel>
+    </Border>
+    <Border DockPanel.Dock="Top" BorderThickness="0,1,0,0" BorderBrush="#E8E9F2" Background="White" Padding="19,8">
+      <DockPanel>
+        <TextBlock VerticalAlignment="Center" FontWeight="SemiBold" Text="我的皮肤" Margin="0,0,14,0"/>
+        <ComboBox x:Name="LibraryList" Width="236" Margin="0,2,10,2" DisplayMemberPath="Name"
+                  SelectedValuePath="Id" SelectionChanged="SelectWork"/>
+        <Button x:Name="UseWork" Click="ApplyWork" Content="应用" ToolTip="应用列表中已保存的版本"/>
+        <Button x:Name="EditWork" Click="OpenWork" Content="编辑"/>
+        <Button x:Name="DeleteWork" Click="RemoveWork" Content="删除"/>
+        <Button DockPanel.Dock="Right" x:Name="StopWork" Content="停用" Click="RestoreDefault" ToolTip="恢复默认，跟随系统"/>
+        <TextBlock x:Name="ActiveName" Foreground="{StaticResource Accent}" TextAlignment="Right" Margin="14,0,10,0"
+                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
       </DockPanel>
     </Border>
     <TextBlock DockPanel.Dock="Bottom" x:Name="Status" Margin="19,10" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis"/>
@@ -98,7 +113,7 @@
       <Border Style="{StaticResource Panel}">
         <DockPanel>
           <StackPanel DockPanel.Dock="Top">
-            <TextBlock Text="当前皮肤" Foreground="{StaticResource Muted}"/>
+            <TextBlock x:Name="EditingLabel" Text="正在编辑" Foreground="{StaticResource Muted}"/>
             <TextBlock x:Name="SkinName" FontWeight="SemiBold" FontSize="17" Margin="0,5,0,14" TextTrimming="CharacterEllipsis"/>
             <Button Content="名称与署名" Click="Info"/>
             <Button Content="字体与颜色" Click="StylePage"/>

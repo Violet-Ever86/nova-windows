@@ -1025,8 +1025,10 @@ void refresh_page() {
   const std::wstring sel = nova_theme::selection();
   const std::wstring cur_light = nova_theme::light_id();
   const std::wstring cur_dark = nova_theme::dark_id();
-  nova_theme::set_selection_path(
-      sel == nova_theme::kAuto ? L"" : plugin_path_of(sel));
+  const bool studio = nova_theme::studio_id(sel);
+  if (!studio)
+    nova_theme::set_selection_path(
+        sel == nova_theme::kAuto ? L"" : plugin_path_of(sel));
   nova_theme::set_light_path(plugin_path_of(cur_light));
   nova_theme::set_dark_path(plugin_path_of(cur_dark));
   ComboBox_ResetContent(p.theme);
@@ -1037,7 +1039,15 @@ void refresh_page() {
     if (p.entries[i].id == sel)
       index = (int)i + 1;
   }
+  // Display the current work only in the main combo, never in the auto slots.
+  if (studio) {
+    const auto theme = nova_theme::load(sel);
+    const auto name = get(theme.get(), "name");
+    index = ComboBox_AddString(p.theme, (L"工坊 · " + name).c_str());
+  }
   ComboBox_SetCurSel(p.theme, index);
+  EnableWindow(GetDlgItem(GetParent(p.theme), IDC_EDIT), !studio);
+  EnableWindow(GetDlgItem(GetParent(p.theme), IDC_DUPLICATE), !studio);
   fill_side(p.light, &p.light_ids, false, cur_light);
   fill_side(p.dark, &p.dark_ids, true, cur_dark);
   const bool automatic = sel == nova_theme::kAuto;
@@ -1059,6 +1069,10 @@ void message(const std::wstring& text) {
 
 void edit_current(bool duplicate) {
   const std::wstring id = shown_id();
+  if (nova_theme::studio_id(id)) {
+    message(L"请在星语皮肤工坊中编辑这个作品。");
+    return;
+  }
   nova_theme::ThemePtr theme =
       nova_theme::wrap(nova_ui_theme_copy(nova_theme::load(id).get()));
   std::wstring target = id;
@@ -1266,15 +1280,17 @@ bool OnCommand(HWND parent, WPARAM wp, LPARAM lp) {
     case IDC_THEME:
       if (code == CBN_SELCHANGE) {
         const int sel = ComboBox_GetCurSel(p.theme);
+        message(L"");
         if (sel == 0) {
-          nova_theme::set_selection(nova_theme::kAuto);
+          if (!nova_theme::apply_selection(nova_theme::kAuto))
+            message(L"无法恢复跟随系统。");
         } else if (sel > 0 && sel <= (int)p.entries.size()) {
           const Entry& e = p.entries[sel - 1];
           if (!e.plugin_path.empty())
             nova_theme::set_plugin_theme_path(e.id, e.plugin_path);
-          nova_theme::set_selection(e.id, e.plugin_path);
+          if (!nova_theme::apply_selection(e.id, e.plugin_path))
+            message(L"主题切换失败。");
         }
-        message(L"");
         refresh_page();
       }
       return true;

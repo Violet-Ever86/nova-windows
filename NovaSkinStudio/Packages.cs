@@ -58,7 +58,7 @@ internal static class Packages
         return Skin.Restore(parsed.Fields, data);
     }
 
-    public static void Save(Skin s, string path)
+    public static void Save(Skin s, string path, bool local = false)
     {
         var data = s.Seal();
         Run(data, -2);
@@ -67,11 +67,15 @@ internal static class Packages
         {
             using (var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write))
             using (var zip = new ZipArchive(file, ZipArchiveMode.Create))
+            {
+                // The library can list titles without decoding every skin. Never use this as an ID.
+                if (local) zip.Comment = s.Meta["name"];
                 foreach (var (name, bytes) in data)
                 {
                     using var output = zip.CreateEntry(name, CompressionLevel.Optimal).Open();
                     output.Write(bytes);
                 }
+            }
             var copy = Open(temp);
             if (copy.Meta["id"] != s.Meta["id"] || copy.Layers.Count != s.Layers.Count)
                 throw new InvalidDataException("回读校验失败，未替换原文件。");
@@ -100,13 +104,18 @@ internal static class Packages
 
     public static Preview Run(Dictionary<string, byte[]> data, int mode, int width = 540, float scale = 1)
     {
+        var folder = Directory.CreateTempSubdirectory("nova-studio-");
+        try { return WriteAndCheck(data, folder.FullName, mode, width, scale); }
+        finally { folder.Delete(true); }
+    }
+
+    internal static Preview WriteAndCheck(Dictionary<string, byte[]> data, string folder,
+                                          int mode = -2, int width = 540, float scale = 1)
+    {
         CheckNames(data);
         var result = new Preview();
-        var folder = Directory.CreateTempSubdirectory("nova-studio-");
-        try
-        {
-            foreach (var (key, bytes) in data) File.WriteAllBytes(Path.Combine(folder.FullName, key), bytes);
-            int ok = StudioPreview(folder.FullName, mode, width, scale,
+        foreach (var (key, bytes) in data) File.WriteAllBytes(Path.Combine(folder, key), bytes);
+        int ok = StudioPreview(folder, mode, width, scale,
                 (key, value) => result.Fields[key] = value,
                 (index, x, y, w, h) =>
                 {
@@ -116,9 +125,7 @@ internal static class Packages
                 },
                 (w, h, p) => result.Image = BitmapSource.Create(w, h, 96, 96, PixelFormats.Pbgra32,
                     null, p, w * h * 4, w * 4));
-            if (ok == 0) throw new InvalidDataException(result.Fields.GetValueOrDefault("error", "校验失败"));
-            return result;
-        }
-        finally { folder.Delete(true); }
+        if (ok == 0) throw new InvalidDataException(result.Fields.GetValueOrDefault("error", "校验失败"));
+        return result;
     }
 }

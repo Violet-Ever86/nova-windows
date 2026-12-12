@@ -152,7 +152,7 @@ public partial class MainWindow
             case MetaPage:
                 Section.Text = "名称与署名";
                 Input("皮肤名", doc.Meta["name"], v => doc.Meta["name"] = v);
-                Input("插件 ID", doc.Meta["id"], v => doc.Meta["id"] = v,
+                Input("导出包 ID", doc.Meta["id"], v => doc.Meta["id"] = v,
                     v => Regex.IsMatch(v, @"^[a-z0-9_-]{1,64}$") && v != "quanpin", "请输入 1–64 位小写字母、数字、- 或 _。");
                 Input("版本", doc.Meta["version"], v => doc.Meta["version"] = v,
                     v => Regex.IsMatch(v, @"^\d+\.\d+\.\d+$"), "格式示例：1.0.0");
@@ -160,13 +160,8 @@ public partial class MainWindow
                 Input("许可", doc.Meta["license"], v => doc.Meta["license"] = v);
                 Input("描述", doc.Meta.GetValueOrDefault("description", ""), v => doc.Meta["description"] = v, _ => true);
                 Options("外观", ["浅色", "深色"], ["light", "dark"], doc.Meta["appearance"], v => doc.Meta["appearance"] = v);
-                Inspector.Children.Add(ActionButton("创建独立副本", () => Edit(() =>
-                {
-                    doc.Meta["id"] = "studio-" + Guid.NewGuid().ToString("N")[..8];
-                    doc.Meta["name"] += " · 副本";
-                    doc.Meta["version"] = "1.0.0";
-                })));
-                Hint("同一 ID 会被识别为同一插件。要与原作并存，先创建独立副本。请保留原作者和许可信息。");
+                Inspector.Children.Add(ActionButton("创建独立副本", () => Guard(CopyWork)));
+                Hint("导出包 ID 不影响本地作品。请保留原作者和许可信息。");
                 break;
             case TextPage:
                 Section.Text = "字体与颜色";

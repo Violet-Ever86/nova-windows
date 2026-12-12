@@ -40,6 +40,7 @@ public partial class MainWindow
             var output = Path.Combine(AppContext.BaseDirectory, "results");
             Directory.CreateDirectory(output);
             string FileAt(string file) => Path.Combine(output, file);
+            TestLibrary();
             LoadSkin(Skin.Example());
             Render();
             Check(preview?.Image != null && preview.Hits.Count == 2, Status.Text);

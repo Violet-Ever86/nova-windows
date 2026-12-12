@@ -35,7 +35,20 @@ public partial class MainWindow : Window
         Viewport.SizeChanged += (_, _) => Schedule();
         DpiChanged += (_, _) => Schedule();
         GridEditor.SizeChanged += (_, _) => DrawSlices();
-        Loaded += (_, _) => Refresh();
+        Loaded += (_, _) =>
+        {
+            Refresh();
+            Guard(() =>
+            {
+                RefreshLibrary();
+                if (LibraryList.SelectedItem is SkinLibrary.Entry item && SkinLibrary.Local(item.Id))
+                    LoadSkin(library.Open(item.Id), id: item.Id);
+            });
+        };
+        Activated += (_, _) =>
+        {
+            if (IsLoaded && current != SkinLibrary.Current) Guard(() => RefreshLibrary());
+        };
         Closing += (_, e) =>
         {
             if (Keyboard.FocusedElement is TextBox) ExtensionsBtn.Focus();
@@ -45,7 +58,7 @@ public partial class MainWindow : Window
         SetupDrag();
     }
 
-    bool Discard() => !dirty || MessageBox.Show(this, "尚有未导出的修改，确定放弃？",
+    bool Discard() => !dirty || MessageBox.Show(this, "有未保存的修改，确定放弃？",
         "星语皮肤工坊", MessageBoxButton.YesNo, MessageBoxImage.Question,
         MessageBoxResult.No) == MessageBoxResult.Yes;
 
@@ -107,17 +120,18 @@ public partial class MainWindow : Window
         ExtensionsBtn.Focus();
         switch (e.Key)
         {
-            case Key.S: Export(null, null); break;
+            case Key.S: SaveLocal(null, null); break;
             case Key.O: Open(null, null); break;
             case Key.Z: Undo(null, null); break;
             case Key.Y: Redo(null, null); break;
         }
     }
 
-    void LoadSkin(Skin skin, bool modified = false)
+    void LoadSkin(Skin skin, bool modified = false, string? id = null)
     {
         Packages.Run(skin.Seal(), -2);
         doc = skin;
+        editingId = id;
         page = FramePage;
         undo.Clear();
         redo.Clear();
@@ -125,7 +139,7 @@ public partial class MainWindow : Window
         Refresh();
     }
 
-    internal void OpenPath(string path) => Guard(() => LoadSkin(Packages.Open(path)));
+    internal void OpenPath(string path) => Guard(() => LoadSkin(Packages.Open(path), true));
     void New(object sender, RoutedEventArgs e)
     {
         if (Discard()) Guard(() => LoadSkin(Skin.Example(template)));
@@ -133,7 +147,7 @@ public partial class MainWindow : Window
 
     void Open(object? sender, RoutedEventArgs? e)
     {
-        var dialog = new OpenFileDialog { Filter = "Nova 图片皮肤|*.novaplugin" };
+        var dialog = new OpenFileDialog { Filter = "Nova 图片皮肤|*.novaplugin;*.novaskin" };
         if (dialog.ShowDialog(this) == true && Discard()) OpenPath(dialog.FileName);
     }
 
@@ -148,8 +162,6 @@ public partial class MainWindow : Window
         };
         if (dialog.ShowDialog(this) != true) return;
         Packages.Save(doc, dialog.FileName);
-        dirty = false;
-        Buttons();
         Report("已导出并通过原生回读校验 · " + dialog.FileName);
     });
 
@@ -163,6 +175,7 @@ public partial class MainWindow : Window
         DownBtn.IsEnabled = page >= 0 && page + 1 < doc.Layers.Count;
         RemoveBtn.IsEnabled = page >= 0;
         SkinName.Text = doc.Meta["name"];
+        EditingLabel.Text = dirty ? "正在编辑 · 未保存" : editingId == null ? "工坊示例" : "正在编辑 · 已保存";
         Title = $"{(dirty ? "• " : "")}{SkinName.Text}   —   星语皮肤工坊";
     }
 

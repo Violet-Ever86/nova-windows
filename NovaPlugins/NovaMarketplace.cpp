@@ -1224,6 +1224,8 @@ InstallOutcome DownloadAndInstall(const MarketEntry& entry,
   std::wstring msg = L"已安装「" + u8tow(out.plugin.name) + L"」v" + u8tow(out.plugin.version) + L"。";
   if (out.plugin.type == "model") {
     msg += L"语言模型默认未启用，切到「已安装」点击启用即可生效。";
+  } else if (out.plugin.type == "theme") {
+    msg += L"主题可在「设置 → 外观」中选用。安装不会切换当前皮肤。";
   } else if (out.plugin.type == "shuangpin" || out.plugin.type == "table" || out.plugin.type == "aux") {
     msg += L"可在「Nova 星语 设置 → 输入方式」中选用。";
     if (out.plugin.type == "aux" && u8tow(out.plugin.id) == nova::aux() &&

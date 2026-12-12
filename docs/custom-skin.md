@@ -1,8 +1,10 @@
 # 静态图片皮肤 v1（Windows 开发分支）
 
+本文只描述当前可用的文件格式和加载行为。用图形界面制作皮肤见[工坊使用说明](../NovaSkinStudio/README.md)；接手开发、排查主题未生效或了解下一轮计划见[开发路线与验收](custom-skin-roadmap.md)。
+
 ## 制作与安装
 
-从一个能通过校验的 `type: theme` 插件开始。保留 `theme.yaml`（字体、文字、配色、间距）和原有的 `manifest.yaml`。将 `skin.yaml` 与 PNG 放在同一层，不能有子目录。旧版只绘制基础主题。删除 `skin.yaml` 及附图并重新封包即可恢复纯色主题。
+从一个能通过校验的 `type: theme` 插件开始。保留 `theme.yaml`（字体、文字、配色、间距）和 `manifest.yaml`（身份、版本、文件摘要）。将 `skin.yaml` 与 PNG 放在同一层，不能有子目录。支持基础主题但不支持图片扩展的旧版只绘制基础主题。删除 `skin.yaml` 及附图并重新生成清单、封包即可恢复纯色主题。
 
 示例：假设 `frame.png` 是 24×24、中央可拉伸的底图，`left.png`、`right.png`、`star.png` 为透明背景装饰。没有某个素材就删除对应行。
 
@@ -21,7 +23,11 @@ decorations:
   - {image: star.png, side: bottom, mode: center, width: 16, y: 8, opacity: 80}
 ```
 
-使用 [官方打包工具](https://github.com/nova-ime/nova-plugins/blob/main/scripts/novaplugin.py) 依次执行 `python novaplugin.py seal my-theme`、`python novaplugin.py pack my-theme my-theme.novaplugin`、`python novaplugin.py check my-theme.novaplugin`。目录名必须与插件 ID 一致。导入插件中心并启用，在「设置 → 外观」选择主题。编辑 PNG 后应重新封包、导入并切换主题；编辑器复制和导出的 YAML 只保留基础样式。
+手工制包时，使用[官方打包工具](https://github.com/nova-ime/nova-plugins/blob/main/scripts/novaplugin.py) 依次执行 `python novaplugin.py seal my-theme`、`python novaplugin.py pack my-theme my-theme.novaplugin`、`python novaplugin.py check my-theme.novaplugin`。目录名必须与插件 ID 一致。编辑 PNG 后须重新生成摘要、封包并导入。工坊导出的 `.novaplugin` 已包含清单和图片，不需要再手工打包；单独复制基础主题 YAML 不会带走图片。
+
+**工坊作品直接应用，无须安装主题插件。** 在工坊打开图片包，点击「应用皮肤」保存并切换；「我的皮肤」可切换已保存的版本。停用或删除正在使用的作品会恢复「默认」（跟随系统，保留浅色／深色选择）。旧市场主题仍可在插件中心启用，再从「设置 → 外观 → 主题」选用。
+
+若只看到配色，检查 `theme.yaml`、`skin.yaml`、`manifest.yaml` 和引用的 PNG 是否来自同一目录，摘要是否匹配。若画面有图案却没有可移动图层，先看 `decorations`：已经画进 `frame.png` 的内容属于底图，不是独立装饰。
 
 ## 格式
 

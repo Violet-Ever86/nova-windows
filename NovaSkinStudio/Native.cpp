@@ -1,5 +1,6 @@
-// Preview for the plugin centre. No TSF, IPC or registry access.
+// Preview is isolated. Only an explicit selection changes the current theme.
 #include <NovaPlugins.h>
+#include <NovaTheme.h>
 #include "NovaRenderer.h"
 #include "NovaSkin.h"
 #include <wincodec.h>
@@ -85,6 +86,20 @@ bool render(weasel::NovaRenderer::Style& style, int mode, int width,
   return true;
 }
 }  // namespace
+
+extern "C" __declspec(dllexport) int __stdcall StudioSelectTheme(
+    const wchar_t* id, const wchar_t* path) noexcept {
+  try {
+    if (!id || !path)
+      return 0;
+    const std::wstring key(id);
+    if (key == nova_theme::kAuto)
+      return !*path && nova_theme::apply_selection(key);
+    return nova_theme::studio_id(key) && nova_theme::apply_selection(key, path);
+  } catch (...) {
+    return 0;
+  }
+}
 
 // Synchronous callbacks borrow buffers only for the duration of each call.
 // mode -1 reads an existing package, -2 validates a newly sealed one.

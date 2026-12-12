@@ -1597,6 +1597,9 @@ void toggle_selected_installed() {
     set_status(next_on ? (L"已启用语言模型「" + w(p.name) + L"」，立即生效。")
                        : (L"已停用语言模型「" + w(p.name) + L"」，已切回默认模型。"),
                false);
+  } else if (p.type == "theme") {
+    set_status(next_on ? L"已启用主题「" + w(p.name) + L"」，可在「设置 → 外观」中选用。"
+                       : L"已停用主题「" + w(p.name) + L"」。", false);
   } else if (p.type == "shuangpin" || p.type == "table" || p.type == "aux") {
     set_status((next_on ? L"已启用「" : L"已停用「") + w(p.name) + L"」" +
                    (next_on ? L"，可在「Nova 星语 设置 → 输入方式」中选用。"
