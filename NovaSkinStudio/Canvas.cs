@@ -36,6 +36,7 @@ public partial class MainWindow
 
     void Schedule()
     {
+        if (DefaultView.Visibility == Visibility.Visible) return;
         WidthLabel.Text = $"{Limit.Value:0} px";
         if (!timer.IsEnabled) timer.Start();
     }

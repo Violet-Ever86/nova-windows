@@ -7,14 +7,28 @@ public partial class MainWindow
     readonly SkinLibrary library = new();
     string? editingId;
     string current = SkinLibrary.Default;
+    bool syncingLibrary;
 
-    void RefreshLibrary(string? selected = null)
+    // Rebinding a ComboBox raises SelectionChanged too. Only user choices replace the draft.
+    void SyncSelection(string? selected, List<SkinLibrary.Entry>? items = null)
+    {
+        syncingLibrary = true;
+        try
+        {
+            if (items != null) LibraryList.ItemsSource = items;
+            LibraryList.SelectedItem = LibraryList.Items.OfType<SkinLibrary.Entry>().FirstOrDefault(x => x.Id == selected);
+        }
+        finally { syncingLibrary = false; }
+        LibraryButtons();
+    }
+
+    string? ViewedId => DefaultView.Visibility == Visibility.Visible ? SkinLibrary.Default : editingId;
+
+    void RefreshLibrary()
     {
         current = SkinLibrary.Current;
         var items = library.List().ToList();
-        LibraryList.ItemsSource = items;
-        LibraryList.SelectedValue = selected ?? current;
-        if (LibraryList.SelectedIndex < 0) LibraryList.SelectedIndex = 0;
+        SyncSelection(ViewedId, items);
         var active = items.Find(item => item.Id == current);
         string title = active?.Name ?? (SkinLibrary.Local(current) ? "本地快照" : "外观设置 · " + current);
         ActiveName.Text = "正在使用：" + title;
@@ -22,12 +36,48 @@ public partial class MainWindow
         StopWork.IsEnabled = current != SkinLibrary.Default;
     }
 
-    void SelectWork(object sender, SelectionChangedEventArgs e)
+    void LibraryButtons()
     {
         var item = LibraryList.SelectedItem as SkinLibrary.Entry;
         EditWork.IsEnabled = DeleteWork.IsEnabled = item != null && SkinLibrary.Local(item.Id);
         UseWork.IsEnabled = item != null && (item.Id != SkinLibrary.Default || current != item.Id);
         UseWork.Content = item != null && item.Id == current && SkinLibrary.Local(item.Id) ? "重新应用" : "应用";
+    }
+
+    void ShowDefault(bool show)
+    {
+        DefaultView.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        EditorView.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
+        EditorActions.IsEnabled = !show;
+        if (!show) return;
+        timer.Stop();
+        editingId = null;
+        dirty = false;
+        undo.Clear();
+        redo.Clear();
+        Title = "默认   —   星语皮肤工坊";
+        Report("默认 · 跟随系统");
+    }
+
+    void SelectWork(object sender, SelectionChangedEventArgs e)
+    {
+        if (syncingLibrary || LibraryList.SelectedItem is not SkinLibrary.Entry item) return;
+        Guard(() => ViewWork(item.Id));
+    }
+
+    void ViewWork(string id)
+    {
+        try
+        {
+            if (!Discard()) return;
+            if (id == SkinLibrary.Default) ShowDefault(true);
+            else LoadSkin(library.Open(id), id: id);
+        }
+        finally
+        {
+            // Cancellation or a bad archive leaves the previous document selected.
+            SyncSelection(ViewedId);
+        }
     }
 
     void SaveLocal(object? sender, RoutedEventArgs? e) => SaveDocument(false);
@@ -37,7 +87,7 @@ public partial class MainWindow
         editingId = library.Save(doc, editingId, apply);
         dirty = false;
         Buttons();
-        RefreshLibrary(editingId);
+        RefreshLibrary();
         Report(apply ? "已保存并应用：" + SkinName.Text : "已保存到我的皮肤，未改变当前输入法外观。");
     });
 
@@ -52,8 +102,7 @@ public partial class MainWindow
 
     void OpenWork(object sender, RoutedEventArgs e)
     {
-        if (LibraryList.SelectedItem is SkinLibrary.Entry item && Discard())
-            Guard(() => LoadSkin(library.Open(item.Id), id: item.Id));
+        if (LibraryList.SelectedItem is SkinLibrary.Entry item) Guard(() => ViewWork(item.Id));
     }
 
     void ApplyWork(object sender, RoutedEventArgs e)
@@ -65,7 +114,8 @@ public partial class MainWindow
     void SwitchTo(string id) => Guard(() =>
     {
         library.Apply(id);
-        RefreshLibrary(id);
+        if (id == SkinLibrary.Default && !dirty) ShowDefault(true);
+        RefreshLibrary();
         Report(ActiveName.Text);
     });
 
@@ -76,14 +126,17 @@ public partial class MainWindow
         if (item.Id == SkinLibrary.Current) prompt += "将先切回默认皮肤。";
         if (MessageBox.Show(this, prompt, "我的皮肤", MessageBoxButton.YesNo, MessageBoxImage.Question,
                             MessageBoxResult.No) != MessageBoxResult.Yes) return;
-        try { library.Delete(item.Id); }
-        finally { RefreshLibrary(); }
-        if (editingId == item.Id)
+        try
         {
-            editingId = null;
-            dirty = true;
-            Buttons();
+            library.Delete(item.Id);
+            if (editingId == item.Id)
+            {
+                editingId = null;
+                dirty = true;
+                Buttons();
+            }
         }
+        finally { RefreshLibrary(); }
         Report("已从我的皮肤删除：" + item.Name);
     });
 }

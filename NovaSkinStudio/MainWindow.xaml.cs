@@ -41,8 +41,8 @@ public partial class MainWindow : Window
             Guard(() =>
             {
                 RefreshLibrary();
-                if (LibraryList.SelectedItem is SkinLibrary.Entry item && SkinLibrary.Local(item.Id))
-                    LoadSkin(library.Open(item.Id), id: item.Id);
+                if (SkinLibrary.Local(current) && LibraryList.Items.OfType<SkinLibrary.Entry>().Any(x => x.Id == current))
+                    ViewWork(current);
             });
         };
         Activated += (_, _) =>
@@ -116,6 +116,7 @@ public partial class MainWindow : Window
         if (Keyboard.Modifiers != ModifierKeys.Control || e.Key is not (Key.S or Key.O or Key.Z or Key.Y))
             return;
         if (Keyboard.FocusedElement is TextBox && e.Key is Key.Z or Key.Y) return;
+        if (!EditorActions.IsEnabled && e.Key != Key.O) return;
         e.Handled = true;
         ExtensionsBtn.Focus();
         switch (e.Key)
@@ -130,13 +131,16 @@ public partial class MainWindow : Window
     void LoadSkin(Skin skin, bool modified = false, string? id = null)
     {
         Packages.Run(skin.Seal(), -2);
+        ShowDefault(false);
         doc = skin;
         editingId = id;
+        if (id == null) SyncSelection(null);
         page = FramePage;
         undo.Clear();
         redo.Clear();
         dirty = modified;
         Refresh();
+        if (id != null) Render();
     }
 
     internal void OpenPath(string path) => Guard(() => LoadSkin(Packages.Open(path), true));

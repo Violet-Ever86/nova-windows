@@ -49,6 +49,7 @@ public partial class MainWindow
         var b = library.Save(first.Copy(), null, false);
         Check(a != b && library.List().Count() == 3 && SkinLibrary.Current == SkinLibrary.Default,
               "Independent local identity; save must not switch");
+        TestLibrarySelection(first, a);
         Reject(() => library.Delete(SkinLibrary.Default));
         Reject(() => library.Save(first, SkinLibrary.Default, false));
         Reject(() => library.Apply("studio:../outside"));
@@ -91,6 +92,47 @@ public partial class MainWindow
         Check(SkinLibrary.Current == SkinLibrary.Default && reopened.List().Count() == 1, "Delete active");
         RefreshLibrary();
         Console.WriteLine("PASS: isolated studio library, exclusive selection, reopen, image revision, rejection, default");
+    }
+
+    void TestLibrarySelection(Skin first, string a)
+    {
+        var other = first.Copy();
+        other.Meta["name"] = "单侧装饰";
+        other.Layers.RemoveAt(1);
+        var b = library.Save(other, null, false);
+        RefreshLibrary();
+        LibraryList.SelectedValue = a;
+        Check(editingId == a && SkinName.Text == first.Meta["name"] && preview?.Hits.Count == 2,
+              "Selecting the first work should load its preview");
+        UseWork.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+        Check(current == a && SkinLibrary.Current == a, "Apply first selection");
+        page = 1;
+        Refresh();
+        LibraryList.SelectedValue = b;
+        Check(editingId == b && SkinName.Text == other.Meta["name"] && Layers.Items.Count == 2 &&
+              page == FramePage && preview?.Hits.Count == 1 && SkinLibrary.Current == a,
+              "Selection changes the editor and preview, not the active skin");
+        var shown = doc;
+        UseWork.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+        Check(SkinLibrary.Current == b && ReferenceEquals(shown, doc) && editingId == b &&
+              Equals(LibraryList.SelectedValue, b) && preview?.Hits.Count == 1,
+              "Applying must not replace the selected document during list refresh");
+        LibraryList.SelectedValue = SkinLibrary.Default;
+        Check(!EditorActions.IsEnabled && EditorView.Visibility == Visibility.Collapsed &&
+              DefaultView.Visibility == Visibility.Visible && SkinLibrary.Current == b,
+              "Default hides the old editor without applying");
+        LibraryList.SelectedValue = a;
+        Check(EditorActions.IsEnabled && editingId == a && preview?.Hits.Count == 2,
+              "Return from default to a saved work");
+        Edit(() => doc.Meta["name"] = "编辑中", false);
+        RefreshLibrary();
+        Check(dirty && SkinName.Text == "编辑中" && Equals(LibraryList.SelectedValue, a),
+              "A programmatic refresh must preserve the current draft");
+        LoadSkin(first);
+        Check(LibraryList.SelectedIndex == -1 && !UseWork.IsEnabled, "New draft detaches from the list");
+        library.Delete(b);
+        RefreshLibrary();
+        Console.WriteLine("PASS: WPF selection, live preview, apply, default, draft preservation");
     }
 }
 #endif

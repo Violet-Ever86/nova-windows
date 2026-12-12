@@ -75,7 +75,7 @@
   <DockPanel Background="#F4F5FA">
     <Border DockPanel.Dock="Top" Background="White" Padding="19,13">
       <DockPanel>
-        <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+        <StackPanel x:Name="EditorActions" Orientation="Horizontal" DockPanel.Dock="Right">
           <Button x:Name="UndoBtn" Content="撤销" Click="Undo" ToolTip="Ctrl + Z"/>
           <Button x:Name="RedoBtn" Content="重做" Click="Redo" ToolTip="Ctrl + Y"/>
           <Button Content="导出" Click="Export" ToolTip="导出分享包"/>
@@ -98,7 +98,7 @@
         <ComboBox x:Name="LibraryList" Width="236" Margin="0,2,10,2" DisplayMemberPath="Name"
                   SelectedValuePath="Id" SelectionChanged="SelectWork"/>
         <Button x:Name="UseWork" Click="ApplyWork" Content="应用" ToolTip="应用列表中已保存的版本"/>
-        <Button x:Name="EditWork" Click="OpenWork" Content="编辑"/>
+        <Button x:Name="EditWork" Click="OpenWork" Content="重新载入"/>
         <Button x:Name="DeleteWork" Click="RemoveWork" Content="删除"/>
         <Button DockPanel.Dock="Right" x:Name="StopWork" Content="停用" Click="RestoreDefault" ToolTip="恢复默认，跟随系统"/>
         <TextBlock x:Name="ActiveName" Foreground="{StaticResource Accent}" TextAlignment="Right" Margin="14,0,10,0"
@@ -106,7 +106,14 @@
       </DockPanel>
     </Border>
     <TextBlock DockPanel.Dock="Bottom" x:Name="Status" Margin="19,10" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis"/>
-    <Grid Margin="9,14,9,0">
+    <Grid>
+    <Border x:Name="DefaultView" Visibility="Collapsed" Background="White" CornerRadius="10" Margin="14,14,14,0">
+      <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+        <TextBlock Text="默认" FontWeight="SemiBold" FontSize="20" HorizontalAlignment="Center"/>
+        <TextBlock Text="跟随系统" Foreground="{StaticResource Muted}" Margin="0,6,0,0"/>
+      </StackPanel>
+    </Border>
+    <Grid x:Name="EditorView" Margin="9,14,9,0">
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="205"/><ColumnDefinition Width="*"/><ColumnDefinition Width="302"/>
       </Grid.ColumnDefinitions>
@@ -181,6 +188,7 @@
           </ScrollViewer>
         </DockPanel>
       </Border>
+    </Grid>
     </Grid>
   </DockPanel>
 </Window>
