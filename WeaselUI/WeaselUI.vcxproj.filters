@@ -24,6 +24,9 @@
     <ClCompile Include="d2d.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="NovaSkin.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="WeaselPanel.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -51,6 +54,9 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="d2d.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="NovaSkin.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="WeaselPanel.h">

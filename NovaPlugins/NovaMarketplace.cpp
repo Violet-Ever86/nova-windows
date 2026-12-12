@@ -626,6 +626,10 @@ std::string MarketEntry::type_name() const {
     return u8"语言模型";
   if (type == "theme")
     return u8"外观主题";
+  if (type == "studio")
+    return u8"皮肤工坊";
+  if (type == "importer")
+    return u8"皮肤导入";
   return type;
 }
 
@@ -681,6 +685,7 @@ bool parse_registry_json(const std::string& utf8,
       e.name = id;
     e.version = trim_all_ws(item.str("version"));
     e.min_nova_version = trim_all_ws(item.str("min_nova_version"));
+    e.min_studio = trim_all_ws(item.str("min_studio", "1.0.0"));
     if (e.min_nova_version.empty())
       e.min_nova_version = trim_all_ws(item.str("min_nova"));
     e.author = item.str("author");
@@ -1023,6 +1028,12 @@ fs::path make_temp_plugin_file() {
 
 }  // namespace
 
+fs::path center_dir() {
+  wchar_t exe[32768];
+  const DWORD n = GetModuleFileNameW(nullptr, exe, 32768);
+  return n && n < 32768 ? fs::path(exe).parent_path() : fs::path();
+}
+
 std::wstring custom_registry_url() {
   return u8tow(trim_all_ws(wtou8(nova::reg_string(kRegistryUrlValueName))));
 }
@@ -1200,7 +1211,8 @@ InstallOutcome DownloadAndInstall(const MarketEntry& entry,
 
   std::wstring install_err;
   const bool installed =
-      nova_store::install_archive(temp_zip, &out.installed_id, &install_err, &out.plugin);
+      nova_store::install_archive(temp_zip, &out.installed_id, &install_err, &out.plugin,
+                                  entry.id, entry.type, entry.version);
   fs::remove(temp_zip, ec);
   if (!installed) {
     out.message = L"安装「" + u8tow(entry.name) + L"」未通过校验：\n" + install_err;

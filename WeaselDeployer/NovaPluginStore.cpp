@@ -54,6 +54,44 @@ bool is_enabled(const np::Plugin& p) {
   return np::is_enabled(choices_map(), p.id, p.builtin, p.type);
 }
 
+static bool compatible(const std::string& have, const std::string& need) {
+  auto a = np::version_tuple(have), b = np::version_tuple(need);
+  a.resize((std::max)(a.size(), b.size()));
+  b.resize(a.size());
+  return a >= b;
+}
+
+bool studio_ready(const std::vector<np::Plugin>& all, const std::string& minimum) {
+  const auto* studio = find(all, "nova-skin-studio", "studio");
+  return studio && is_enabled(*studio) && compatible(studio->version, minimum);
+}
+
+std::string tool_blocker(const np::Plugin& p, const std::vector<np::Plugin>& all,
+                         bool enable, bool remove) {
+  if (enable && p.type == "importer" && !studio_ready(all, p.min_studio))
+    return u8"请先安装并启用星语皮肤工坊 ≥ " + p.min_studio;
+  if (!enable && p.type == "studio")
+    for (const auto& other : all)
+      if (other.type == "importer" && (remove || (other.usable() && is_enabled(other))))
+        return std::string(remove ? u8"请先卸载「" : u8"请先停用「") + other.name + u8"」。";
+  return {};
+}
+
+static std::string check_install(const np::Manifest& m, const std::vector<np::Plugin>& all) {
+  const auto type = m.str("type");
+  if (type == "importer" && !studio_ready(all, m.str("min_studio")))
+    return u8"请先安装并启用星语皮肤工坊 ≥ " + m.str("min_studio");
+  for (const auto& p : all) {
+    if (p.id == m.str("id") && p.type != type &&
+        (type == "studio" || type == "importer" || p.type == "studio" || p.type == "importer"))
+      return u8"不能用不同类型覆盖同名皮肤工具。";
+    if (type == "studio" && p.type == "importer" && p.usable() &&
+        !compatible(m.str("version"), p.min_studio))
+      return u8"该版本不满足「" + p.name + u8"」的依赖。";
+  }
+  return {};
+}
+
 static void sync_theme_plugin_path(const np::Plugin& p, bool on) {
   if (p.type != "theme")
     return;
@@ -73,7 +111,7 @@ bool set_enabled(const np::Plugin& p,
                  bool on,
                  const std::vector<np::Plugin>& all,
                  const std::string& building_aux) {
-  if (!p.usable())
+  if (!p.usable() || !tool_blocker(p, all, on).empty())
     return false;
   if (!on && in_use(p, all, building_aux))
     return false;
@@ -495,7 +533,8 @@ ImportOutcome import_plugin(const fs::path& chosen) {
     root = np::plugin_root(temp);
   }
   const auto r = np::install_folder(
-      root, user_dir(), builtins, syllables ? &*syllables : nullptr, load_base);
+      root, user_dir(), builtins, syllables ? &*syllables : nullptr, load_base,
+      np::kNovaVersion, [&](const auto& m) { return check_install(m, all); });
   if (!temp.empty())
     fs::remove_all(temp, ec);
   if (!r.ok)
@@ -525,7 +564,10 @@ ImportOutcome import_plugin(const fs::path& chosen) {
 bool install_archive(const fs::path& archive,
                      std::string* installed_id,
                      std::wstring* err,
-                     np::Plugin* installed_plugin) {
+                     np::Plugin* installed_plugin,
+                     const std::string& expected_id,
+                     const std::string& expected_type,
+                     const std::string& expected_version) {
   auto fail = [&](const std::string& why) {
     if (err)
       *err = u8tow(why);
@@ -560,7 +602,14 @@ bool install_archive(const fs::path& archive,
   }
 
   const auto r = np::install_folder(
-      root, user_dir(), builtins, syllables ? &*syllables : nullptr, load_base);
+      root, user_dir(), builtins, syllables ? &*syllables : nullptr, load_base,
+      np::kNovaVersion, [&](const np::Manifest& m) -> std::string {
+        if ((!expected_id.empty() && m.str("id") != expected_id) ||
+            (!expected_type.empty() && m.str("type") != expected_type) ||
+            (!expected_version.empty() && m.str("version") != expected_version))
+          return u8"插件清单的 ID、类型或版本与市场索引不一致。";
+        return check_install(m, all);
+      });
   if (!temp.empty())
     fs::remove_all(temp, ec);
   if (!r.ok)
@@ -592,6 +641,13 @@ bool install_archive(const fs::path& archive,
 bool delete_plugin(const np::Plugin& p, std::wstring* message) {
   if (p.builtin)
     return false;
+  if (p.type == "studio") {
+    const auto reason = tool_blocker(p, scan(), false, true);
+    if (!reason.empty()) {
+      *message = u8tow(reason);
+      return false;
+    }
+  }
   std::error_code ec;
   fs::remove_all(p.dir, ec);
   if (ec) {

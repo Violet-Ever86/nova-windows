@@ -1,0 +1,17 @@
+suffix: ssf
+config: skin.ini
+order: RGB
+title: General/skin_name
+creator: General/skin_author
+notice: General/skin_info
+font: Display/font_ch
+mono: Display/font_en
+size: Display/font_size
+pinyin: Display/pinyin_color
+highlight: Display/zhongwen_first_color
+text: Display/zhongwen_color
+secondary: Display/comphint_color
+frame: Scheme_H1/pic
+horizontal: Scheme_H1/layout_horizontal
+vertical: Scheme_H1/layout_vertical
+margins: Scheme_H1/pinyin_marge

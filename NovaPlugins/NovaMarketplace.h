@@ -102,6 +102,7 @@ struct MarketEntry {
   std::string name;
   std::string version;
   std::string min_nova_version;
+  std::string min_studio;
   std::string author;
   std::string license;
   std::string description;
@@ -146,6 +147,8 @@ std::vector<std::string> resolve_download_urls(const MarketEntry& entry,
                                                const std::string& custom_url_utf8);
 
 #ifdef _WIN32
+std::filesystem::path center_dir();
+
 // 读写 HKCU\Software\Nova 下的自定义源地址 NovaPluginRegistryUrl。
 std::wstring custom_registry_url();
 void set_custom_registry_url(const std::wstring& url);

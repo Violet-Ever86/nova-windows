@@ -340,6 +340,15 @@ Section "Nova"
   !insertmacro SafeFile "weaselx64.dll"
   !insertmacro SafeFile "WeaselDeployer.exe"
   !insertmacro SafeFile "NovaPlugins.exe"
+  ; Optional, first-party plugin-centre host.
+  !ifdef NOVA_STUDIO_HOST
+    SetOutPath "$INSTDIR\studio-host"
+    File "${NOVA_STUDIO_HOST}\NovaPreview.dll"
+    File "${NOVA_STUDIO_HOST}\NovaSkinStudio.dll"
+    File "${NOVA_STUDIO_HOST}\NovaSkinStudio.deps.json"
+    File "${NOVA_STUDIO_HOST}\NovaSkinStudio.runtimeconfig.json"
+    SetOutPath "$INSTDIR"
+  !endif
   !insertmacro SafeFile "NovaServer.exe"
   !insertmacro SafeFile "WeaselSetup.exe"
   File "WeaselLanguageProfile.ps1"

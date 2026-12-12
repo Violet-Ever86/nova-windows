@@ -817,11 +817,11 @@ struct Check {
     const std::string type = m.str("type");
     static const std::unordered_set<std::string> kTypes = {
         "shuangpin", "aux",  "table",   "dict",  "theme", "keymap",
-        "phrase",    "hook", "algebra", "model", "punct"};
+        "phrase",    "hook", "algebra", "model", "punct", "studio", "importer"};
     if (!kTypes.count(type)) {
       errors.push_back(
           u8"type 只能是 shuangpin | aux | table | dict | theme | keymap | "
-          u8"phrase | hook | algebra | model | punct");
+          u8"phrase | hook | algebra | model | punct | studio | importer");
     } else {
       static const std::unordered_set<std::string> kCommonKeys = {
           "id",       "type",        "name",        "version",  "author",
@@ -835,6 +835,8 @@ struct Check {
               {"table", {"max_code_len", "alphabet", "delimiter"}},
               {"dict", {"lang"}},
               {"theme", {"appearance"}},
+              {"studio", {}},
+              {"importer", {"requires", "min_studio"}},
               {"keymap", {"bindings"}},
               {"phrase", {}},
               {"hook", {"priority", "hook_point", "capabilities"}},
@@ -844,9 +846,9 @@ struct Check {
                 "reranker_weight", "eval", "charmap", "rare"}},
               {"punct", {}},
           };
-      const auto& extra = kTypeKeys.at(type);
+      const auto extra = kTypeKeys.find(type);
       for (const auto& k : m.keys) {
-        if (!kCommonKeys.count(k) && !extra.count(k) &&
+        if (!kCommonKeys.count(k) && (extra == kTypeKeys.end() || !extra->second.count(k)) &&
             (m.scalars.count(k) || m.lists.count(k) || m.maps.count(k)))
           errors.push_back(u8"manifest 含有未知字段：" + k);
       }
@@ -956,6 +958,8 @@ struct Check {
     }
     check_files(files);
     check_settings();
+    if (type == "studio" || type == "importer")
+      check_skin_tool(files, type);
     const char* need = type == "shuangpin" ? "keys.tsv"
                        : type == "aux"     ? "codes.tsv"
                        : type == "table"   ? "table.tsv"
@@ -998,6 +1002,71 @@ struct Check {
   }
 
  private:
+  // These profiles describe a fixed, host-provided UI. No entry point,
+  // command, assembly path or executable payload is accepted from the market.
+  void check_skin_tool(const Files& files, const std::string& type) {
+    const bool studio = type == "studio";
+    const std::string profile = type + ".yaml";
+    const auto id = manifest.str("id");
+    if (studio != (id == "nova-skin-studio") || manifest.str("api_version") != "1" ||
+        !is_valid_nova_version(manifest.str("version").c_str()) ||
+        manifest.has("settings") || is_win_reserved_name(id))
+      errors.push_back(u8"皮肤工具 ID、版本或接口不兼容");
+    if (!studio && (manifest.str("requires") != "nova-skin-studio" ||
+                    !is_valid_nova_version(manifest.str("min_studio").c_str())))
+      errors.push_back(u8"导入插件须声明 requires: nova-skin-studio 和 min_studio");
+    for (const auto& kv : files)
+      if (kv.first != profile && kv.first != "README.md")
+        errors.push_back(u8"皮肤工具只允许配置和说明文件：" + kv.first);
+    const auto it = files.find(profile);
+    if (it == files.end() || it->second.size() > 16384 || !valid_utf8(it->second)) {
+      errors.push_back(u8"缺少或无效的 " + profile);
+      return;
+    }
+    const auto cfg = parse_manifest(it->second, &errors);
+    if (!cfg.maps.empty() || !cfg.lists.empty())
+      errors.push_back(u8"工具配置只接受单行字段");
+    const std::set<std::string> editor = {
+        "title", "font", "mono", "layout", "frame_fill", "frame_line",
+        "spark", "focus", "text", "pinyin", "divider"};
+    const std::set<std::string> rules = {
+        "suffix", "config", "order", "title", "creator", "notice", "font",
+        "mono", "size", "pinyin", "text", "highlight", "secondary", "frame",
+        "horizontal", "vertical", "margins"};
+    for (const auto& kv : cfg.scalars) {
+      const auto& k = kv.first;
+      const auto& v = kv.second;
+      bool ok = (studio ? editor : rules).count(k) && !v.empty() && v.size() <= 128 &&
+                v.find_first_of("\r\n\t") == std::string::npos &&
+                v.find('\0') == std::string::npos;
+      if (studio) {
+        if (k == "layout")
+          ok &= v == "layered" || v == "classic";
+        else if (k == "title" || k == "font" || k == "mono")
+          ok &= v.find_first_of("\"\\") == std::string::npos;
+        else
+          ok &= v.size() == 7 && v[0] == '#' &&
+                v.find_first_not_of("0123456789abcdefABCDEF", 1) == std::string::npos;
+      } else if (k == "suffix") {
+        ok &= v.size() <= 12 && v.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789") == std::string::npos;
+      } else if (k == "config") {
+        ok &= valid_file_name(v) && ends_with(v, ".ini");
+      } else if (k == "order") {
+        ok &= v == "RGB" || v == "BGR";
+      } else {
+        const auto slash = v.find('/');
+        ok &= slash != std::string::npos && valid_file_name(v.substr(0, slash)) &&
+              valid_file_name(v.substr(slash + 1));
+      }
+      if (!ok)
+        errors.push_back(u8"不支持的工具配置：" + k);
+    }
+    const std::set<std::string> mandatory = {"suffix", "config", "order", "frame", "horizontal", "vertical"};
+    for (const auto& k : studio ? editor : mandatory)
+      if (cfg.str(k).empty())
+        errors.push_back(profile + u8" 缺少 " + k);
+  }
+
   void check_files(const Files& files) {
     auto it = manifest.maps.find("files");
     if (it == manifest.maps.end()) {
@@ -2196,6 +2265,8 @@ struct Plugin {
   std::string homepage;
   std::string source;
   std::string description;  // 设置里名字后面的一句说明（可选）
+  std::string min_studio;
+  std::map<std::string, std::string> tool_profile;
   std::string
       label;  // 辅助码插件生成词库时写在文件头里的名字（可选，没有时用 name）
   std::string readme;  // 可选的插件说明文档（README.md）
@@ -2230,6 +2301,10 @@ struct Plugin {
       return u8"词库";
     if (type == "theme")
       return u8"主题";
+    if (type == "studio")
+      return u8"皮肤工坊";
+    if (type == "importer")
+      return u8"皮肤导入";
     if (type == "keymap")
       return u8"键位映射";
     if (type == "phrase")
@@ -2309,6 +2384,11 @@ inline Plugin make_plugin(const std::string& folder,
   p.homepage = m.str("homepage");
   p.source = m.str("source");
   p.description = m.str("description");
+  if (files && check.errors.empty() && (p.type == "studio" || p.type == "importer")) {
+    p.min_studio = m.str("min_studio");
+    std::vector<std::string> errors;
+    p.tool_profile = parse_manifest(files->at(p.type + ".yaml"), &errors).scalars;
+  }
   p.label = m.get("label") ? m.str("label") : m.str("name", folder);
   if (files) {
     auto it = files->find("README.md");
@@ -2493,7 +2573,8 @@ inline ImportResult install_folder(
     const std::vector<Plugin>& builtins,
     const Syllables* syllables,
     const std::function<std::optional<BaseChars>()>& base,
-    const std::string& nova_version = resolve_nova_version(kRawNovaVersion)) {
+    const std::string& nova_version = resolve_nova_version(kRawNovaVersion),
+    const std::function<std::string(const Manifest&)>& before_install = {}) {
   ImportResult r;
   Folder f = read_folder(root);
   if (!f.manifest) {
@@ -2517,6 +2598,11 @@ inline ImportResult install_folder(
     }
   if (!r.problems.empty())
     return r;
+  if (before_install) {
+    r.failure = before_install(check.manifest);
+    if (!r.failure.empty())
+      return r;
+  }
 
   // 先写到同一目录下的临时文件夹，再换上去：中途失败不会留下半个插件。
   std::error_code ec;

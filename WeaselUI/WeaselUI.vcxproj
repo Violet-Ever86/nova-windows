@@ -288,6 +288,7 @@
   <ItemGroup>
     <ClCompile Include="d2d.cpp" />
     <ClCompile Include="NovaRenderer.cpp" />
+    <ClCompile Include="NovaSkin.cpp" />
     <ClCompile Include="..\nova-ui\src\model.cc">
       <ObjectFileName>$(IntDir)nova_ui_model.obj</ObjectFileName>
     </ClCompile>
@@ -308,6 +309,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="d2d.h" />
+    <ClInclude Include="NovaSkin.h" />
     <ClInclude Include="FullScreenLayout.h" />
     <ClInclude Include="HorizontalLayout.h" />
     <ClInclude Include="Layout.h" />

@@ -247,6 +247,7 @@ Sample& sample() {
 
 struct Preview {
   nova_theme::ThemePtr theme;
+  fs::path theme_path;
   weasel::NovaRenderer tree, list;
   ComPtr<ID2D1HwndRenderTarget> rt;
   int dpi = 96;
@@ -256,11 +257,13 @@ Preview* preview_of(HWND hwnd) {
   return reinterpret_cast<Preview*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
 }
 
-void set_preview_theme(HWND hwnd, nova_theme::ThemePtr theme) {
+void set_preview_theme(HWND hwnd, nova_theme::ThemePtr theme,
+                       const fs::path& theme_path = {}) {
   Preview* p = preview_of(hwnd);
   if (!p)
     return;
   p->theme = std::move(theme);
+  p->theme_path = theme_path;
   InvalidateRect(hwnd, NULL, FALSE);
 }
 
@@ -277,16 +280,22 @@ void paint_preview(HWND hwnd, Preview* p) {
   }
   if (p->rt) {
     p->rt->Resize(size);
-    const float scale = p->dpi / 96.0f;
+    float scale = p->dpi / 96.0f;
     const double width = rc.right / scale;
     weasel::NovaRenderer::Style style;
     style.theme = p->theme ? p->theme : nova_theme::wrap(nullptr);
+    style.theme_path = p->theme_path;
     const double pad = 14;
     const double max_width = (std::max)(120.0, width - 2 * pad);
     const bool ok_tree = p->tree.BuildContent(dwrite(), &sample().tree_content,
                                               style, max_width, false);
     const bool ok_list = p->list.BuildContent(dwrite(), &sample().list_content,
                                               style, max_width, false);
+    if (p->tree.has_skin() || p->list.has_skin()) {
+      const double w = (std::max)(p->tree.width(), p->list.width()) + 2 * pad;
+      const double h = p->tree.height() + p->list.height() + 3 * pad;
+      scale = (std::min)({scale, float(rc.right / w), float(rc.bottom / h)});
+    }
 
     p->rt->BeginDraw();
     p->rt->SetTransform(D2D1::Matrix3x2F::Identity());
@@ -1041,7 +1050,7 @@ void refresh_page() {
   const Entry* e = entry_of(id);
   EnableWindow(p.remove, e && e->user);
   SetWindowTextW(p.remove, e && e->overrides_builtin ? L"恢复自带" : L"删除");
-  set_preview_theme(p.preview, nova_theme::load(id));
+  set_preview_theme(p.preview, nova_theme::load(id), nova_theme::path_of(id));
 }
 
 void message(const std::wstring& text) {

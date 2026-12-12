@@ -28,6 +28,13 @@ const nova_plugins::Plugin* find(const std::vector<nova_plugins::Plugin>& all,
                                  const std::string& type);
 
 bool is_enabled(const nova_plugins::Plugin& p);
+
+// A skin importer is only usable with an enabled, compatible studio.
+bool studio_ready(const std::vector<nova_plugins::Plugin>& all,
+                  const std::string& minimum);
+std::string tool_blocker(const nova_plugins::Plugin& p,
+                         const std::vector<nova_plugins::Plugin>& all,
+                         bool enable, bool remove = false);
 // 打开或关掉一个插件。模型插件（type == "model"）按 role
 // 各自单选：主模型（primary）和重排模型（reranker）各最多启用一个，打开一个时自动关闭同角色的其他模型插件。
 // 正在用的（打法或辅助码）关不掉，返回 false。成功时会令 NovaPluginsGen 加一。
@@ -80,7 +87,10 @@ ImportOutcome import_plugin(const std::filesystem::path& source);
 bool install_archive(const std::filesystem::path& archive,
                      std::string* installed_id,
                      std::wstring* err,
-                     nova_plugins::Plugin* installed_plugin = nullptr);
+                     nova_plugins::Plugin* installed_plugin = nullptr,
+                     const std::string& expected_id = {},
+                     const std::string& expected_type = {},
+                     const std::string& expected_version = {});
 
 // 删除导入的插件（内置的不删）。成功时 message 是「已删除…」。
 bool delete_plugin(const nova_plugins::Plugin& p, std::wstring* message);

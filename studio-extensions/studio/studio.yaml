@@ -1,0 +1,11 @@
+title: 暮色星河
+font: Microsoft YaHei UI
+mono: Consolas
+layout: layered
+frame_fill: "#FAFAFF"
+frame_line: "#9992EC"
+spark: "#6F59DE"
+focus: "#584AD2"
+text: "#24264B"
+pinyin: "#5147BC"
+divider: "#CCC9F6"

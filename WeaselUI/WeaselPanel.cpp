@@ -641,7 +641,7 @@ NovaRenderer::Style WeaselPanel::_NovaStyle() const {
               m_style.layout_type == UIStyle::LAYOUT_HORIZONTAL_FULLSCREEN;
   st.show_share = false;
   st.inline_preedit = m_style.inline_preedit;
-  st.theme = nova_theme::current();
+  st.theme = nova_theme::current(&st.theme_path);
   return st;
 }
 
@@ -692,6 +692,16 @@ void WeaselPanel::_RefreshNova() {
       m_nova.Build(dwrite, m_ctx, style, m_nova_max_width, m_nova_upward);
   CSize size(1, 1);
   if (shown) {
+    if (m_nova.has_skin()) {
+      // The anchor belongs to the text, not the outer image. When close to a
+      // monitor edge, clip only the paint outside the unmodified content.
+      const int ch = int(std::ceil(m_nova.content_height() * scale));
+      const int cw = int(std::ceil(m_nova.content_width() * scale));
+      const int y = m_nova_upward ? m_inputPos.top - 2 - ch : m_inputPos.bottom - 4;
+      m_nova.FitMargins((m_nova_left - work.left) / scale, (y - work.top) / scale,
+                        (work.right - m_nova_left - cw) / scale,
+                        (work.bottom - y - ch) / scale);
+    }
     size.cx = (std::max<int>)(1, (int)std::ceil(m_nova.width() * scale));
     size.cy = (std::max<int>)(1, (int)std::ceil(m_nova.height() * scale));
   }
@@ -715,11 +725,19 @@ void WeaselPanel::_NovaReposition() {
   GetWindowRect(m_hWnd, &rcWindow);
   int y = m_nova_upward ? m_inputPos.top - 2 - rcWindow.Height()
                         : m_inputPos.bottom - 4;
+  int x = m_nova_left;
+  if (m_nova.has_skin()) {
+    const float scale = m_pD2D->m_dpiScaleLayout;
+    x -= int(std::round(m_nova.content_left() * scale));
+    const double beyond = m_nova.height() - m_nova.content_height() -
+                          m_nova.content_top();
+    y += int(std::round((m_nova_upward ? beyond : -m_nova.content_top()) * scale));
+  }
   if (y + rcWindow.Height() > work.bottom)
     y = work.bottom - rcWindow.Height();
   if (y < work.top)
     y = work.top;
-  SetWindowPos(m_hWnd, HWND_TOPMOST, m_nova_left, y, 0, 0,
+  SetWindowPos(m_hWnd, HWND_TOPMOST, x, y, 0, 0,
                SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOREDRAW);
 }
 
@@ -1692,6 +1710,19 @@ LRESULT WeaselPanel::MsgHandler(HWND hwnd,
                                 WPARAM wParam,
                                 LPARAM lParam) {
   switch (uMsg) {
+    case WM_NCHITTEST:
+      if (m_nova_active && m_pD2D && m_nova.has_skin()) {
+        POINT pt{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+        if (ScreenToClient(hwnd, &pt)) {
+          const float scale = m_pD2D->m_dpiScaleLayout;
+          const double x = pt.x / scale - m_nova.content_left();
+          const double y = pt.y / scale - m_nova.content_top();
+          if (x < 0 || y < 0 || x >= m_nova.content_width() ||
+              y >= m_nova.content_height())
+            return HTTRANSPARENT;
+        }
+      }
+      return DefWindowProc(hwnd, uMsg, wParam, lParam);
     case WM_WEASEL_REFRESH:
       m_refreshPending = false;
       Refresh();

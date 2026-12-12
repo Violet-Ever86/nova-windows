@@ -355,16 +355,21 @@ inline ThemePtr load(const std::wstring& id) {
 
 // 面板用：当前主题。最多每秒重新看一次注册表和文件修改时间，
 // 这样换主题、改主题文件、系统换深浅色都不用重启应用。
-inline ThemePtr current() {
+inline ThemePtr current(fs::path* resolved = nullptr) {
   static std::mutex mutex;
   static ThemePtr cached;
   static fs::path cached_path;
   static fs::file_time_type cached_time;
   static ULONGLONG checked = 0;
   std::lock_guard<std::mutex> lock(mutex);
+  auto result = [&]() {
+    if (resolved)
+      *resolved = cached_path;
+    return cached;
+  };
   const ULONGLONG now = GetTickCount64();
   if (cached && now - checked < 1000)
-    return cached;
+    return result();
   checked = now;
   fs::path p = current_path();
   std::error_code ec;
@@ -372,11 +377,11 @@ inline ThemePtr current() {
   if (!p.empty())
     t = fs::last_write_time(p, ec);
   if (cached && p == cached_path && t == cached_time)
-    return cached;
+    return result();
   cached = wrap(p.empty() ? nullptr : nova_ui_theme_load(utf8(p).c_str()));
   cached_path = p;
   cached_time = t;
-  return cached;
+  return result();
 }
 
 #endif  // NOVA_THEME_HAS_UI

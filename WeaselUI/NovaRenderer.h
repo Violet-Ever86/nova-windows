@@ -8,11 +8,14 @@
 #include <nova_ui.h>
 #include <wrl.h>
 
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <vector>
 
 namespace weasel {
+
+namespace skin { struct Layout; }
 
 class NovaRenderer {
  public:
@@ -27,6 +30,7 @@ class NovaRenderer {
     // Nova theme: colors, fonts, font size and shapes. When set, it wins over
     // face / font_size above (font/size is in points, like on the Mac).
     std::shared_ptr<NovaUITheme> theme;
+    std::filesystem::path theme_path;  // Optional plugin entry, not a search path.
   };
 
   NovaRenderer();
@@ -51,6 +55,15 @@ class NovaRenderer {
   // Logical size of the panel (valid after a successful Build).
   double width() const { return width_; }
   double height() const { return height_; }
+  double content_left() const { return left_; }
+  double content_top() const { return top_; }
+  double content_width() const;
+  double content_height() const;
+  bool has_skin() const;
+  // Read-only preview geometry, valid until the next layout change.
+  const skin::Layout* skin_layout() const;
+  // Limit only the decorative margins, never the native layout.
+  void FitMargins(double left, double top, double right, double bottom);
 
   // Paint at the render target's origin. `scale` = dpi / 96.
   void Paint(ID2D1RenderTarget* rt, float scale, int hover) const;
@@ -70,6 +83,7 @@ class NovaRenderer {
  private:
   Impl* impl_;
   double width_ = 0, height_ = 0;
+  double left_ = 0, top_ = 0;
 };
 
 }  // namespace weasel
