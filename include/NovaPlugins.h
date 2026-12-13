@@ -24,6 +24,7 @@
 #include <functional>
 #include <iterator>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <random>
 #include <set>
@@ -296,16 +297,20 @@ inline std::string sha256(const std::string& data) {
   uint32_t h[8] = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
                    0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
   auto rotr = [](uint32_t x, int n) { return (x >> n) | (x << (32 - n)); };
-  std::string msg = data;
+  // 整块直接从 data 算，只把最后不满一块的部分加上填充另放（模型文件几百
+  // MB，不再整份复制一遍，nova-windows#44）。
+  const size_t full = data.size() / 64 * 64;
+  std::string tail = data.substr(full);
   const uint64_t bits = uint64_t(data.size()) * 8;
-  msg += char(0x80);
-  while (msg.size() % 64 != 56)
-    msg += char(0);
+  tail += char(0x80);
+  while (tail.size() % 64 != 56)
+    tail += char(0);
   for (int i = 7; i >= 0; --i)
-    msg += char((bits >> (i * 8)) & 0xFF);
+    tail += char((bits >> (i * 8)) & 0xFF);
   uint32_t w[64];
-  for (size_t off = 0; off < msg.size(); off += 64) {
-    const auto* b = reinterpret_cast<const unsigned char*>(msg.data() + off);
+  for (size_t off = 0; off < full + tail.size(); off += 64) {
+    const auto* b = reinterpret_cast<const unsigned char*>(
+        off < full ? data.data() + off : tail.data() + (off - full));
     for (int i = 0; i < 16; ++i)
       w[i] = (uint32_t(b[4 * i]) << 24) | (uint32_t(b[4 * i + 1]) << 16) |
              (uint32_t(b[4 * i + 2]) << 8) | uint32_t(b[4 * i + 3]);
@@ -2351,20 +2356,101 @@ inline Plugin make_plugin(const std::string& folder,
   return p;
 }
 
+// 插件文件夹里每一项的名字、类型、大小、修改时间。有一项变了就要重新读、
+// 重新核对；读不出目录时返回空。
+inline std::string folder_stamp(const fs::path& dir) {
+  std::error_code ec;
+  std::vector<std::string> items;
+  for (fs::directory_iterator it(dir, ec), end; !ec && it != end;
+       it.increment(ec)) {
+    std::error_code sec;
+    const auto type = fs::symlink_status(it->path(), sec).type();
+    std::string item =
+        u8name(it->path()) + '\t' + std::to_string(static_cast<int>(type));
+    if (type == fs::file_type::regular) {
+      std::error_code fec, tec;
+      const auto size = fs::file_size(it->path(), fec);
+      const auto mtime = fs::last_write_time(it->path(), tec);
+      if (fec || tec)
+        return std::string();
+      item += '\t' + std::to_string(size) + '\t' +
+              std::to_string(
+                  static_cast<long long>(mtime.time_since_epoch().count()));
+    }
+    items.push_back(std::move(item));
+  }
+  if (ec)
+    return std::string();
+  std::sort(items.begin(), items.end());
+  return join(items, "\n");
+}
+
 // 一个插件文件夹（只核对文件和 SHA-256，不查覆盖率）。没有 manifest.yaml
 // 时返回空。
+//
+// 同一个文件夹的文件没变（folder_stamp 一样）时用上次的结果，不再整份读出、
+// 重算 SHA-256：输入法服务每次切方案、改插件设置后的第一个键都要扫一遍，
+// 装着几百 MB 的语言模型时这一下要一两秒（nova-windows#44）。文件有一项变了
+// （大小、修改时间、增删）就照旧重新核对。
 inline std::optional<Plugin> load_plugin(const fs::path& dir, bool builtin) {
+  struct Cached {
+    std::string stamp;
+    std::optional<Plugin> plugin;
+  };
+  static std::mutex mu;
+  static std::map<std::string, Cached> cache;
+  const std::string key = (builtin ? "b:" : "u:") + dir.u8string();
+  const std::string stamp = folder_stamp(dir);
+  if (!stamp.empty()) {
+    std::lock_guard<std::mutex> lock(mu);
+    auto it = cache.find(key);
+    if (it != cache.end() && it->second.stamp == stamp)
+      return it->second.plugin;
+  }
   const std::string folder = u8name(dir);
   Folder f = read_folder(dir);
-  if (!f.manifest)
-    return std::nullopt;
-  const Check check(f.files, *f.manifest, &folder, nullptr, nullptr);
-  return make_plugin(folder, dir, builtin, check, f.errors, &f.files);
+  std::optional<Plugin> out;
+  if (f.manifest) {
+    const Check check(f.files, *f.manifest, &folder, nullptr, nullptr);
+    out = make_plugin(folder, dir, builtin, check, f.errors, &f.files);
+  }
+  // 读的过程中文件又变了（正在安装、下载）：不记，下次重新读。
+  if (!stamp.empty() && folder_stamp(dir) == stamp) {
+    std::lock_guard<std::mutex> lock(mu);
+    cache[key] = Cached{stamp, out};
+  }
+  return out;
+}
+
+inline bool is_enabled(const std::map<std::string, bool>& choices,
+                       const std::string& id,
+                       bool builtin,
+                       const std::string& type = "");
+
+// 只读 manifest.yaml 取出插件类型（几百字节，不碰模型等大文件）。
+inline std::string peek_manifest_type(const fs::path& dir) {
+  const fs::path mpath = dir / "manifest.yaml";
+  std::error_code sec;
+  if (fs::symlink_status(mpath, sec).type() != fs::file_type::regular)
+    return std::string();
+  std::string text;
+  if (!read_file(mpath, &text) || !valid_utf8(text))
+    return std::string();
+  std::vector<std::string> ignore;
+  return parse_manifest(text, &ignore).str("type");
 }
 
 // 列出 builtin、user 两个目录下的插件，用户的盖住同 id 的内置。只核对文件和
 // SHA-256，不查覆盖率。
-inline std::vector<Plugin> scan(const fs::path& builtin, const fs::path& user) {
+//
+// 传了 only_enabled / only_type 时，在读取插件大文件与计算 SHA-256 之前先按
+// manifest.yaml 过滤，避免已停用或不相干的数百 MB 语言模型在首次冷扫描时被
+// 整份读入校验（nova-windows#44）。
+inline std::vector<Plugin> scan(
+    const fs::path& builtin,
+    const fs::path& user,
+    const std::map<std::string, bool>* only_enabled = nullptr,
+    const std::string& only_type = "") {
   std::map<std::string, Plugin> by_id;
   for (int pass = 0; pass < 2; ++pass) {
     const fs::path& root = pass == 0 ? builtin : user;
@@ -2383,6 +2469,21 @@ inline std::vector<Plugin> scan(const fs::path& builtin, const fs::path& user) {
       std::error_code dec;
       if (!fs::is_directory(n.second, dec))
         continue;
+      if (only_enabled || !only_type.empty()) {
+        if (only_enabled) {
+          auto it = only_enabled->find(n.first);
+          if (it != only_enabled->end() && !it->second)
+            continue;
+        }
+        const std::string type = peek_manifest_type(n.second);
+        if (type.empty())
+          continue;
+        if (!only_type.empty() && type != only_type)
+          continue;
+        if (only_enabled &&
+            !is_enabled(*only_enabled, n.first, is_builtin, type))
+          continue;
+      }
       auto plugin = load_plugin(n.second, is_builtin);
       if (!plugin)
         continue;
@@ -2565,7 +2666,7 @@ inline bool default_on(const std::string& id) {
 inline bool is_enabled(const std::map<std::string, bool>& choices,
                        const std::string& id,
                        bool builtin,
-                       const std::string& type = "") {
+                       const std::string& type) {
   auto it = choices.find(id);
   if (it != choices.end())
     return it->second;
