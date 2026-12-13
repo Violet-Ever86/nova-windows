@@ -50,7 +50,8 @@ enum : int {
   IDC_INPUT_STYLE =
       172,  // 172、173：整句输入风格的两个单选，顺序同 kInputStyles
   IDC_AUTO_FIX = 174,  // 自动改字范围下拉框，选项顺序同 kAutoFixChoices
-  IDC_SWITCH_KEY = 175,  // 中英切换键下拉框，选项顺序同 nova_switch_key::kPresets
+  IDC_SWITCH_KEY =
+      175,  // 中英切换键下拉框，选项顺序同 nova_switch_key::kPresets
   IDC_STYLE_INFO = 176,  // 176、177：整句输入风格的「说明」按钮
   IDC_OPEN_GITHUB = 184,
   IDC_LAYOUT = 2000,  // 2000 起，每个打法一个单选（个数跟着插件变）
@@ -1542,8 +1543,10 @@ LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             !g->builder.running()) {
           const auto& preset = nova_switch_key::kPresets[sel];
           nova::set_ascii_switch_key(u8tow(preset.id));
-          const auto custom_path = WeaselUserDataPath() / L"default.custom.yaml";
-          if (!nova_switch_key::write_default_custom_yaml(custom_path, preset)) {
+          const auto custom_path =
+              WeaselUserDataPath() / L"default.custom.yaml";
+          if (!nova_switch_key::write_default_custom_yaml(custom_path,
+                                                          preset)) {
             SetWindowTextW(g->switch_key_status,
                            L"写入 default.custom.yaml 失败");
           } else {
