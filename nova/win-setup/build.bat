@@ -5,6 +5,7 @@ rem   1. copy nova-macos\nova-lm into librime\plugins\nova-lm, build rime.dll (l
 rem      Windows librime cannot load plugin DLLs, so nova-lm is compiled into rime.dll.
 rem   2. copy nova-macos\nova-ui into nova-windows\nova-ui; rime headers/libs into include\ lib64\ output\.
 rem   3. build weasel: whole x64 solution, then Win32 WeaselTSF (weasel.dll for 32-bit apps) and WeaselSetup.
+rem      Build the plugin centre's studio host in the x64 environment before switching to Win32.
 rem Logs: %NOVA_ROOT%\build-*.log. Keep this file ASCII-only: cmd parses .bat in the console code page.
 setlocal EnableExtensions
 if not defined NOVA_ROOT set "NOVA_ROOT=C:\nova"
@@ -94,6 +95,12 @@ set "INCLUDE=%~dp0inc;%INCLUDE%"
 cd /d "%W%"
 cscript //nologo render.js weasel.props BOOST_ROOT PLATFORM_TOOLSET VERSION_MAJOR VERSION_MINOR VERSION_PATCH PRODUCT_VERSION FILE_VERSION NOVA_APP_VERSION || exit /b 1
 msbuild weasel.sln /m /t:Build /p:Configuration=Release /p:Platform=x64 /p:WindowsTargetPlatformVersion=%EFFECTIVE_SDKVER% /nologo /v:minimal > "%R%\build-weasel64.log" 2>&1 || (findstr /i "error" "%R%\build-weasel64.log" & exit /b 1)
+echo [build] == studio host x64
+call NovaSkinStudio\build.cmd > "%R%\build-studio.log" 2>&1 || (type "%R%\build-studio.log" & exit /b 1)
+if not exist output\studio-host mkdir output\studio-host || exit /b 1
+for %%f in (NovaPreview.dll NovaSkinStudio.dll NovaSkinStudio.deps.json NovaSkinStudio.runtimeconfig.json) do (
+  copy /y "build\market\studio-host\%%f" "output\studio-host\%%f" >nul || exit /b 1
+)
 endlocal
 exit /b 0
 

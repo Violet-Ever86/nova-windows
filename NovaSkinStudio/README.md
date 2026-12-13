@@ -47,7 +47,9 @@ GIF 按源时间轴播放，超过 30 fps 时重采样，帧数可以超过 30�
 
 先按本分支构建 x64 NovaPlugins.exe。在仓库根目录的 x64 MSVC 开发者命令提示符运行 `NovaSkinStudio\build.cmd <nova-ui根目录>`。使用与当前前端一致的 nova-ui 源码（测试为 v1.0.6，需 include 和 src）、Windows SDK 和 .NET 10 SDK。私有宿主输出到 `build\market\studio-host`，只由插件中心加载，不注册到系统。可设置 `NOVA_DOTNET_HOST` 指向 SDK 的 `runtimes\win-x64\native`。
 
-运行 `python studio-extensions\pack.py` 将工坊和导入器分别打包到 `build\plugins`。打包安装程序时将 `NOVA_STUDIO_HOST` 设为上述私有宿主目录的绝对路径。也可将 `studio-host` 放在插件中心可执行文件旁，依次导入工坊包和导入器包。本分支扩展了 Windows 清单类型，原版客户端及官方市场校验器尚不支持这两种新类型；导出的普通主题包仍兼容原协议。
+正式构建用 `nova\win-setup\build.bat`，会自动编译宿主并将运行所需的四个文件放入 `output\studio-host`。`pack.bat` 会校验并打入安装包。单独调试时也可将 `studio-host` 放在插件中心可执行文件旁。
+
+运行 `python studio-extensions\pack.py` 将工坊和导入器分别打包到 `build\plugins`，依次导入工坊包和导入器包。本分支扩展了 Windows 清单类型，原版客户端及官方市场校验器尚不支持这两种新类型；导出的普通主题包仍兼容原协议。
 
 离屏回归：先执行上述构建，再运行：
 

@@ -84,6 +84,11 @@ jobs:
           cmd /c mklink /J "$env:NOVA_ROOT\nova-windows" "$PWD\nova-windows"
           cmd /c mklink /J "$env:NOVA_ROOT\nova-macos" "$PWD\nova-macos"
 
+      - name: Set up .NET SDK for the x64 studio host
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+
       - name: Set up pinned deps and build binaries
         shell: cmd
         env:
@@ -106,7 +111,9 @@ jobs:
             "NovaPlugins.exe",
             "WeaselSetup.exe",
             "rime.dll",
-            "rime_deployer.exe"
+            "rime_deployer.exe",
+            "studio-host\NovaPreview.dll",
+            "studio-host\NovaSkinStudio.dll"
           )
           foreach ($f in $files) {
             $src = "$env:NOVA_ROOT\nova-windows\output\$f"
@@ -114,9 +121,19 @@ jobs:
               Write-Error "Missing built binary: $src"
               exit 1
             }
-            Copy-Item -Force $src "$stage\$f"
+            # Keep the signing artifact flat, with only PE files.
+            Copy-Item -Force $src $stage
           }
           Get-ChildItem $stage | Format-Table Name, Length
+
+      - name: Upload studio runtime metadata separately from signable files
+        uses: actions/upload-artifact@v4
+        with:
+          name: nova-studio-runtime
+          path: |
+            nova-windows/output/studio-host/NovaSkinStudio.deps.json
+            nova-windows/output/studio-host/NovaSkinStudio.runtimeconfig.json
+          if-no-files-found: error
 
       - name: Upload unsigned binaries artifact
         id: upload_bins
@@ -191,6 +208,23 @@ jobs:
         with:
           name: nova-binaries-unsigned
           path: nova-windows/output
+
+      - name: Download studio runtime metadata
+        uses: actions/download-artifact@v4
+        with:
+          name: nova-studio-runtime
+          path: nova-windows/output/studio-host
+
+      - name: Restore the private studio host beside NovaPlugins
+        shell: pwsh
+        working-directory: nova-windows/output
+        run: |
+          foreach ($dll in 'NovaPreview.dll', 'NovaSkinStudio.dll') {
+            if ('${{ needs.sign-binaries.result }}' -eq 'success' -and (Get-AuthenticodeSignature $dll).Status -ne 'Valid') {
+              throw "Missing or invalid studio host signature: $dll"
+            }
+            Move-Item -LiteralPath $dll -Destination studio-host
+          }
 
       - name: Cache dictionary & language model downloads
         uses: actions/cache@v4
@@ -309,6 +343,7 @@ jobs:
         shell: cmd
         env:
           NOVA_SIGN: '0'
+          NOVA_SKIP_DESKTOP: '1'
         run: |
           mkdir "%NOVA_ROOT%" 2>nul
           mklink /J "%NOVA_ROOT%\nova-windows" "%CD%\nova-windows"

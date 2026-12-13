@@ -6,7 +6,7 @@
 # 依赖版本全部写死在 nova/win-setup/versions.bat。Nova 的数据取自 nova-macos 编好的 app。
 #
 #   NOVA_VERSION=1.0.6 nova/package.sh                     编译 + 在 Windows 打包 + 拉回校验
-#   NOVA_SKIP_BUILD=1 NOVA_VERSION=1.0.6 nova/package.sh   跳过 C++ 编译，仅同步数据并在 Windows 重打包
+#   NOVA_SKIP_BUILD=1 NOVA_VERSION=1.0.6 nova/package.sh   复用 Windows 已编译程序和工坊宿主，仅同步数据并重打包
 #   NOVA_WIN_INSTALL_TEST=1 NOVA_VERSION=1.0.6 nova/package.sh  打包后在 Windows 测试机执行静默实装烟测
 #   NOVA_SIGN=1 NOVA_VERSION=1.0.6 nova/package.sh         强制执行代码签名（读取 Windows 侧 C:\nova\sign-env.bat 或 NOVA_SIGN_*）
 #   NOVA_SIGN=0 NOVA_VERSION=1.0.6 nova/package.sh         跳过代码签名（即使测试机已配置 sign-env.bat）
@@ -76,7 +76,7 @@ wget_() { scp -O -q -F "$SSHCFG" "$W:$1" "$2" || { echo "下载失败：$1"; exi
 if [ -z "${NOVA_SKIP_BUILD:-}" ]; then
   echo "== 拷源码到 Windows"
   files=$( { git diff --name-only "$UPSTREAM_BASE"; git ls-files --others --exclude-standard; } \
-    | grep -E '\.(cpp|h|hpp|rc|vcxproj|filters|ico|bat|sln|manifest|nsi|template)$' | sort -u)
+    | grep -E '\.(cpp|h|hpp|rc|vcxproj|filters|ico|bat|sln|manifest|nsi|template)$|^NovaSkinStudio/.*\.(cs|xaml|csproj|cmd|md)$' | sort -u)
   existing=()
   while IFS= read -r f; do
     [ -f "$f" ] && existing+=("$f")
@@ -88,7 +88,7 @@ if [ -z "${NOVA_SKIP_BUILD:-}" ]; then
   wput "$MACOS"/nova-ui/include/*.h "$W:C:/nova/nova-macos/nova-ui/include/"
   wput "$MACOS"/nova-lm/nova_lm.cc "$MACOS"/nova-lm/tree_lm.h "$MACOS"/nova-lm/build-win.cmake "$MACOS"/nova-lm/librime-nova.patch "$MACOS"/nova-lm/librime-lua-gc.patch "$MACOS"/nova-lm/mixed_tokenizer.h "$MACOS"/nova-lm/nova_context_helpers.h "$W:C:/nova/nova-macos/nova-lm/"
 
-  echo "== 编译（rime.dll、x64、Win32）"
+  echo "== 编译（rime.dll、x64、工坊宿主、Win32）"
   out=$(wssh "set \"NOVA_APP_VERSION=${VERSION}\"&& C:\\nova\\nova-windows\\nova\\win-setup\\build.bat")
   echo "$out" | grep -E "error|\[build\]" | tail -20
   echo "$out" | grep -q "BUILD_OK" || { echo "编译失败，日志在 Windows 的 C:\\nova\\build-*.log"; exit 1; }
@@ -102,6 +102,11 @@ if [ -z "${NOVA_SKIP_BUILD:-}" ]; then
   done
   wget_ "C:/nova/src/librime/dist/lib/rime.dll" output/
   wget_ "C:/nova/src/librime/dist/bin/rime_deployer.exe" output/
+  mkdir -p output/studio-host
+  for f in NovaPreview.dll NovaSkinStudio.dll NovaSkinStudio.deps.json NovaSkinStudio.runtimeconfig.json; do
+    wget_ "C:/nova/nova-windows/output/studio-host/$f" output/studio-host/
+    [ -s "output/studio-host/$f" ] || { echo "没取到工坊宿主文件 $f"; exit 1; }
+  done
 fi
 cp LICENSE.txt output/LICENSE.txt
 

@@ -15,7 +15,7 @@ Free code signing for Nova IME (Windows) is provided by [SignPath.io](https://si
 
 ## Build & Signing Integrity
 
-- All signed binaries (`weasel.dll`, `weaselx64.dll`, `NovaServer.exe`, `NovaPlugins.exe`, `WeaselDeployer.exe`, `WeaselSetup.exe`, `rime.dll`, `rime_deployer.exe`, and `Nova-<version>-installer.exe`) are built exclusively on GitHub-hosted Actions runners (`windows-latest`) via [`.github/workflows/release.yml`](.github/workflows/release.yml).
+- All signed binaries (`weasel.dll`, `weaselx64.dll`, `NovaServer.exe`, `NovaPlugins.exe`, `NovaPreview.dll`, `NovaSkinStudio.dll`, `WeaselDeployer.exe`, `WeaselSetup.exe`, `rime.dll`, `rime_deployer.exe`, and `Nova-<version>-installer.exe`) are built exclusively on GitHub-hosted Windows runners via [`.github/workflows/release.yml`](.github/workflows/release.yml).
 - External C++ dependencies (Boost, librime, librime-lua, librime-octagram, ggml) are pinned by exact commit SHA or SHA-256 digest in [`nova/win-setup/versions.bat`](nova/win-setup/versions.bat).
 - Signing is performed in two stages on SignPath: first the compiled `.dll` / `.exe` binaries, and then the final NSIS installer built from those signed binaries.
 
