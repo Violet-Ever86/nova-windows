@@ -9,12 +9,12 @@ plugins = [
                     description="在插件中心编辑九宫格、装饰和配色，实时预览并导出原生图片皮肤。")),
     ("ssf", dict(id="ssf-static", type="importer", name="SSF 本地皮肤导入器",
                  description="将本机静态横排 SSF 转换成可继续编辑的 Nova 皮肤。依赖星语皮肤工坊。",
-                 requires="nova-skin-studio", min_studio="1.0.0")),
+                 requires="nova-skin-studio", min_studio="1.1.0")),
 ]
 
 
 def pack(folder, entry, dest):
-    meta = dict(**entry, version="1.0.0", api_version="1", min_nova="1.0.6",
+    meta = dict(**entry, version="1.1.0", api_version="1", min_nova="1.0.6",
                 author="Nova Skin Lab", license="GPL-3.0")
     files = {name: (root / folder / name).read_bytes()
              for name in ("README.md", meta["type"] + ".yaml")}

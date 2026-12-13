@@ -15,3 +15,6 @@ frame: Scheme_H1/pic
 horizontal: Scheme_H1/layout_horizontal
 vertical: Scheme_H1/layout_vertical
 margins: Scheme_H1/pinyin_marge
+candidate_margins: Scheme_H1/zhongwen_marge
+anchor: Scheme_H1/anchor
+custom_count: Scheme_H1/custom_cnt

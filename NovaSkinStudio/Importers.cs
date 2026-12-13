@@ -1,4 +1,5 @@
 using Microsoft.Win32;
+using System.Buffers.Binary;
 using System.IO.Compression;
 using System.Text.RegularExpressions;
 using System.Windows.Controls;
@@ -32,6 +33,54 @@ internal sealed class Importer(string id, Dictionary<string, string> profile)
         }
     }
 
+    static int[]? Tuple(string text, int count)
+    {
+        var parts = text.Split(',');
+        if (parts.Length != count) return null;
+        var values = new int[count];
+        for (int i = 0; i < count; ++i)
+            if (!int.TryParse(parts[i], out values[i])) return null;
+        return values;
+    }
+
+    static bool AnimatedPng(ReadOnlySpan<byte> bytes)
+    {
+        // acTL must precede the first IDAT; do not search inside compressed pixels.
+        if (bytes.Length < 8) return false;
+        bytes = bytes[8..];
+        while (bytes.Length >= 12)
+        {
+            if (bytes[4..8].SequenceEqual("acTL"u8)) return true;
+            if (bytes[4..8].SequenceEqual("IDAT"u8)) break;
+            var n = BinaryPrimitives.ReadUInt32BigEndian(bytes);
+            if (n > bytes.Length - 12) break;
+            bytes = bytes[((int)n + 12)..];
+        }
+        return false;
+    }
+
+    static int[] Margins(string pinyin, string candidates, List<string> notes)
+    {
+        // H1 stores top, bottom, left, right per row. Nova has one outer box.
+        int[]? Read(string text)
+        {
+            if (text.Length == 0) return null;
+            var values = Tuple(text, 4);
+            if (values == null) notes.Add("无法识别的行边距已忽略。");
+            return values;
+        }
+        var p = Read(pinyin);
+        var c = Read(candidates);
+        if (p == null && c == null) return [0, 0, 0, 0];
+        p ??= c!;
+        c ??= p;
+        if (p[2] != c[2] || p[3] != c[3] || p[1] != 0 || c[0] != 0)
+            notes.Add("两行共用一个框体，左右留白取较大值，行间距由 Nova 排版。");
+        int[] outer = [Math.Max(p[2], c[2]), p[0], Math.Max(p[3], c[3]), c[1]];
+        if (outer.Any(n => n is < 0 or > 256)) notes.Add("超出范围的留白已限制到 0–256。");
+        return outer.Select(n => Math.Clamp(n, 0, 256)).ToArray();
+    }
+
     public Skin ConvertFile(string path, out string warning)
     {
         if (!string.Equals(Path.GetExtension(path), "." + Suffix, StringComparison.OrdinalIgnoreCase))
@@ -42,7 +91,8 @@ internal sealed class Importer(string id, Dictionary<string, string> profile)
         if (zip.Entries.Count > 512) throw new InvalidDataException("归档条目超过 512。");
         byte[] Entry(string name, int limit)
         {
-            if (name.Length > 128 || name.IndexOfAny(['/', '\\', ':', '\0']) >= 0)
+            if (name.Length is 0 or > 128 || name is "." or ".." || name.Any(char.IsControl) ||
+                name.IndexOfAny(['/', '\\', ':']) >= 0)
                 throw new InvalidDataException("只允许引用归档根目录文件。");
             var entries = zip.Entries.Where(x => x.FullName.Equals(name, StringComparison.OrdinalIgnoreCase)).ToArray();
             if (entries.Length != 1) throw new InvalidDataException("缺失或重名：" + name);
@@ -58,15 +108,42 @@ internal sealed class Importer(string id, Dictionary<string, string> profile)
             int cut = line.IndexOf('=');
             if (line.StartsWith('[') && line.EndsWith(']')) section = line[1..^1].Trim();
             else if (cut > 0 && line[0] is not (';' or '#'))
-                ini[section + "/" + line[..cut].Trim()] = line[(cut + 1)..].Trim().Trim('"');
+            {
+                var key = line[..cut].Trim();
+                if (section.Contains('/') || key.Contains('/')) continue;
+                var field = section + "/" + key;
+                if (!ini.TryAdd(field, line[(cut + 1)..].Trim().Trim('"')) &&
+                    (Map.Values.Contains(field, StringComparer.OrdinalIgnoreCase) ||
+                     field.StartsWith("Scheme_H1/custom", StringComparison.OrdinalIgnoreCase)))
+                    throw new InvalidDataException("配置字段重复：" + field);
+            }
         }
         string Get(string key) => ini.GetValueOrDefault(Map.GetValueOrDefault(key, ""), "");
         string img = Get("frame");
         var ext = Path.GetExtension(img).ToLowerInvariant();
         if (ext is not (".png" or ".bmp"))
             throw new InvalidDataException("没有可用的单图横排框体。仅支持根目录 PNG / BMP。");
-        var bitmap = Pictures.Decode(Entry(img, 8 << 20), ext == ".bmp");
-        var notes = new List<string> { "仅导入静态单图。动画、工具栏、竖排、状态图及其他资源不会导入。请检查切片、留白和字体。" };
+        var notes = new List<string>();
+        int inputLeft = 8 << 20, pixelsLeft = 4 << 20, outputLeft = 8 << 20;
+        var loaded = new Dictionary<string, (string File, int Width, int Height)>(StringComparer.OrdinalIgnoreCase);
+        var s = new Skin { Layout = "layered", Divider = "" };
+        (string File, int Width, int Height)? Image(string name, string file)
+        {
+            if (loaded.TryGetValue(name, out var cached)) return cached;
+            var bytes = Entry(name, inputLeft);
+            inputLeft -= bytes.Length;
+            bool bmp = name.EndsWith(".bmp", StringComparison.OrdinalIgnoreCase);
+            if (!bmp && AnimatedPng(bytes)) return null;
+            var bitmap = Pictures.Decode(bytes, bmp);
+            pixelsLeft -= bitmap.PixelWidth * bitmap.PixelHeight;
+            if (pixelsLeft < 0) throw new InvalidDataException("静态素材合计超过 4 Mi 像素。");
+            var png = Pictures.Encode(bitmap);
+            outputLeft -= png.Length;
+            if (outputLeft < 0) throw new InvalidDataException("静态素材合计超过 8 MiB。");
+            s.Assets.Add(file, png);
+            return loaded[name] = (file, bitmap.PixelWidth, bitmap.PixelHeight);
+        }
+        var frame = Image(img, s.Frame) ?? throw new InvalidDataException("暂不支持动态 APNG 框体。");
         (int, int) Cuts(string key, int size)
         {
             var parts = Get(key).Split(',');
@@ -76,16 +153,59 @@ internal sealed class Importer(string id, Dictionary<string, string> profile)
             if (parts[0].Trim() != "0") notes.Add("非拉伸轴已近似为九宫格拉伸。");
             return (a, b);
         }
-        var (left, right) = Cuts("horizontal", bitmap.PixelWidth);
-        var (top, bottom) = Cuts("vertical", bitmap.PixelHeight);
-        var s = new Skin { Slice = [left, top, right, bottom], Layout = "layered", Divider = "" };
-        s.Padding = s.Slice.Select(n => Math.Min(256, n)).ToArray();
-        var margin = Get("margins").Split(',');
-        if (margin.Length == 4)
-            for (int i = 0; i < 4; ++i)
-                if (int.TryParse(margin[i], out int n) && n > 0)
-                    s.Padding[i] = Math.Min(256, Math.Max(n, s.Padding[i]));
-        s.Assets.Add(s.Frame, Pictures.Encode(bitmap));
+        var (left, right) = Cuts("horizontal", frame.Width);
+        var (top, bottom) = Cuts("vertical", frame.Height);
+        s.Slice = [left, top, right, bottom];
+        s.MinFrameWidth = left + right == 0 ? 0 : left + right + 1;
+        s.Padding = Margins(Get("margins"), Get("candidate_margins"), notes);
+        if (Get("anchor").Length != 0)
+            notes.Add("窗口锚点由 Nova 跟随光标，未套用原始 anchor。");
+
+        if (Map.GetValueOrDefault("custom_count") == "Scheme_H1/custom_cnt" && Map["frame"] == "Scheme_H1/pic")
+        {
+            if (ini.Keys.Any(k => k.StartsWith("Scheme_H1/flash", StringComparison.OrdinalIgnoreCase) ||
+                                  k.StartsWith("Scheme_H1/widget", StringComparison.OrdinalIgnoreCase)))
+                notes.Add("不导入 Flash 或交互组件。");
+            var declared = Get("custom_count");
+            int count = 0;
+            if (declared.Length != 0 && (!int.TryParse(declared, out count) || count is < 0 or > 16))
+                throw new InvalidDataException("横排自定义图片数量应在 0 至 16 之间。");
+            if (declared.Length == 0 && ini.Keys.Any(k => Regex.IsMatch(k, @"\AScheme_H1/custom[0-9]", RegexOptions.IgnoreCase)))
+                notes.Add("缺少 custom_cnt，未推断自定义图层数量。");
+            for (int i = 0; i < count; i++)
+            {
+                string Field(string suffix) => ini.GetValueOrDefault($"Scheme_H1/custom{i}{suffix}", "");
+                var name = Field("");
+                if (Field("_display") == "0") continue;
+                if (Field("_display") != "1" || name.Length == 0 || name.Contains(',') ||
+                    Path.GetExtension(name).ToLowerInvariant() is not (".png" or ".bmp"))
+                {
+                    notes.Add($"custom{i}：缺少明确的常态 PNG / BMP，已跳过。");
+                    continue;
+                }
+                // Whole window, centred at the left or right side. Other alignments
+                // can be relative to a text row; do not infer them from the filename.
+                var align = Tuple(Field("_align"), 10);
+                if (align is not [0, 0, 0, 0, 0, 0, 0, 0, 4 or 6, 0])
+                {
+                    notes.Add($"custom{i}：无法确认定位，已跳过。");
+                    continue;
+                }
+                if (Image(name, $"decor{i}.png") is not { } asset)
+                {
+                    notes.Add($"custom{i}：动态 APNG 已跳过。");
+                    continue;
+                }
+                if (asset.Width > 512 || asset.Height > 512)
+                    throw new InvalidDataException($"custom{i}：装饰单边不能超过 512 像素。");
+                bool atLeft = align[8] == 4;
+                s.Layers.Add(Skin.Layer(asset.File, atLeft ? "left" : "right", asset.Width,
+                                        atLeft ? -asset.Width : asset.Width));
+            }
+        }
+        notes.Insert(0, s.Layers.Count == 0
+            ? "已保留横排整图。绘在底图中的装饰不能单独移动。"
+            : $"已保留横排底图，导入 {s.Layers.Count} 个独立静态装饰。仅使用常态图，请核对位置。");
         string Text(string key, string fallback)
         {
             var value = Get(key);

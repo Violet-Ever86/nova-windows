@@ -1,4 +1,4 @@
-# 星语皮肤工坊 1.0
+# 星语皮肤工坊 1.1
 
 这是 Nova 插件中心的进程内编辑界面，不生成独立工坊 EXE。需要支持本分支协议的 Windows x64 插件中心及 .NET 10 Desktop Runtime x64。在「插件市场」安装星语皮肤工坊，切至「已安装 → 星语皮肤工坊 → 打开工坊」。不会自动切换主题、读取输入历史或随系统启动。
 
@@ -36,6 +36,8 @@ GIF 按源时间轴播放，超过 30 fps 时重采样，帧数可以超过 30�
 打开的是含 `manifest.yaml`、`theme.yaml` 和 `skin.yaml` 的 v1 图片主题（可带动效），不支持脚本、扩展设置或纯色主题。包内只有单层 PNG、YAML、TXT、MD，最多 64 项，归档及解包上限均为 12 MiB。图片限制遵从皮肤引擎。本地保存保留附带说明文件，不保留 YAML 注释与原始排版。请只分享自己拥有分发权的作品。
 
 工坊包为 `type: studio`，`studio.yaml` 提供模板、布局和调色板。`type: importer` 包使用 `importer.yaml` 声明 ZIP + INI 映射。清单 `requires` 必须是 `nova-skin-studio`；`api_version` 必须为 1；`min_studio` 不得高于已启用工坊的版本。`suffix`、`config`、`order` 描述格式、配置文件和颜色顺序。必填映射 `frame` 指向 PNG/BMP 名，`horizontal`、`vertical` 指向「模式,起始宽,末端宽」。均为 `节名/键名`，不是表达式。市场包不能携带 DLL、EXE、脚本或命令。
+
+1.1 的 SSF 规则增加 `candidate_margins`、`anchor` 和 `custom_count`。`custom_count` 只接受 `Scheme_H1/custom_cnt`，且 `frame` 必须为 `Scheme_H1/pic`。旧规则仍可读取单图。使用新映射时请在插件市场先更新工坊，再更新 SSF 导入器。范围见[导入器说明](../studio-extensions/ssf/README.md)。
 
 ## 从源码构建
 

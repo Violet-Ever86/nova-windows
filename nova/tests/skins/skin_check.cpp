@@ -60,6 +60,12 @@ void check_market_profiles() {
   assert(!valid("studio", "other", studio));
   assert(!valid("studio", "nova-skin-studio", studio + "command: tool\n"));
   assert(valid("importer", "test-format", importer, dep));
+  const std::string h1 = "suffix: ssf\nconfig: skin.ini\norder: RGB\nframe: Scheme_H1/pic\n"
+      "horizontal: Scheme_H1/layout_horizontal\nvertical: Scheme_H1/layout_vertical\n"
+      "candidate_margins: Scheme_H1/zhongwen_marge\nanchor: Scheme_H1/anchor\n";
+  assert(valid("importer", "test-format", h1 + "custom_count: Scheme_H1/custom_cnt\n", dep));
+  assert(!valid("importer", "test-format", h1 + "custom_count: StatusBar/custom_cnt\n", dep));
+  assert(!valid("importer", "test-format", importer + "custom_count: Scheme_H1/custom_cnt\n", dep));
   assert(!valid("importer", "test-format", importer));
   assert(!valid("importer", "test-format", importer + "script: bad\n", dep));
 }

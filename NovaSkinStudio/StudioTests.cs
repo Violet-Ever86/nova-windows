@@ -140,6 +140,7 @@ public partial class MainWindow
                     }
                     var synthetic = importer.ConvertFile(archive, out _);
                     Check(synthetic.Slice.SequenceEqual(new[] { 5, 5, 7, 7 }) && synthetic.Meta["name"] == "示例", "Mapping");
+                    if (profile.ContainsKey("custom_count")) TestHorizontalImport(importer, output);
                 }
                 if (args.Length > 2)
                 {

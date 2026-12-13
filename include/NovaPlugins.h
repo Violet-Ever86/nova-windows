@@ -1032,7 +1032,7 @@ struct Check {
     const std::set<std::string> rules = {
         "suffix", "config", "order", "title", "creator", "notice", "font",
         "mono", "size", "pinyin", "text", "highlight", "secondary", "frame",
-        "horizontal", "vertical", "margins"};
+        "horizontal", "vertical", "margins", "candidate_margins", "anchor", "custom_count"};
     for (const auto& kv : cfg.scalars) {
       const auto& k = kv.first;
       const auto& v = kv.second;
@@ -1053,6 +1053,9 @@ struct Check {
         ok &= valid_file_name(v) && ends_with(v, ".ini");
       } else if (k == "order") {
         ok &= v == "RGB" || v == "BGR";
+      } else if (k == "custom_count") {
+        // Only the H1 customN family is supported, never arbitrary key templates.
+        ok &= v == "Scheme_H1/custom_cnt" && cfg.str("frame") == "Scheme_H1/pic";
       } else {
         const auto slash = v.find('/');
         ok &= slash != std::string::npos && valid_file_name(v.substr(0, slash)) &&
