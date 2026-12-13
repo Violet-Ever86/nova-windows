@@ -116,6 +116,12 @@ public partial class MainWindow : Window
     void Redo(object? sender, RoutedEventArgs? e) => Step(redo, undo);
     void Shortcut(object sender, KeyEventArgs e)
     {
+        if (adjustment != null)
+        {
+            if (e.Key == Key.Escape) EndAdjustment(false);
+            e.Handled = true;
+            return;
+        }
         if (drag != null) { e.Handled = true; return; }
         if (Keyboard.Modifiers != ModifierKeys.Control || e.Key is not (Key.S or Key.O or Key.Z or Key.Y))
             return;
@@ -228,7 +234,7 @@ public partial class MainWindow : Window
 
     void EditArtwork(bool rebuild) => Guard(() =>
     {
-        var dialog = new ArtworkWindow(this, doc, page, rebuild);
+        var dialog = new ArtworkWindow(this, doc, rebuild);
         if (dialog.ShowDialog() == true) CommitArtwork(dialog.Result!);
     });
 

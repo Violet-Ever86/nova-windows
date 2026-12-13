@@ -46,15 +46,13 @@ public partial class MainWindow
         var rotated = new Artwork(90, 150).Apply(source, FramePage);
         bitmap = Pictures.Decode(rotated.Assets[rotated.Frame]);
         Check(bitmap.PixelWidth == 18 && bitmap.PixelHeight == 30 && rotated.Slice.SequenceEqual(new[] {8,3,4,6}), "Rotate slice mapping");
-        var layer = new Artwork(-27, 125).Apply(source, 0);
+        var layer = new Artwork(-27).Apply(source, 0);
         Check(layer.Layers[0]["image"] != "spark.png" && layer.Layers[1]["image"] == "spark.png" &&
               layer.Assets["spark.png"] == source.Assets["spark.png"], "Shared artwork changed");
-        var large = new Artwork(Percent: 200).Apply(source, 1);
-        Check(large.Layers[1]["width"] == "72" && large.Assets.Count == source.Assets.Count, "Scale without raster loss");
         var animated = source.Copy();
         foreach (var item in GifImport.Decode(Gif([10,20]), "motion.png")) animated.Assets[item.Key] = item.Value;
         animated.Layers[0]["image"] = "motion.png";
-        var turned = new Artwork(90, 125).Apply(animated, 0);
+        var turned = new Artwork(90).Apply(animated, 0);
         string key = turned.Layers[0]["image"];
         Check(turned.Assets[key + ".motion.txt"] == animated.Assets["motion.png.motion.txt"], "GIF timing changed");
         string path = Path.Combine(folder, "artwork.novaskin");
@@ -84,7 +82,7 @@ public partial class MainWindow
         Check(doc.Frame == rebuilt.Frame, "Rebuild redo");
         foreach (bool sample in new[] { true, false })
         {
-            var dialog = new ArtworkWindow(this, source, sample ? FramePage : 0, sample);
+            var dialog = new ArtworkWindow(this, source, sample);
             var content = (FrameworkElement)dialog.Content;
             content.Measure(new Size(880, 590));
             content.Arrange(new Rect(0, 0, 880, 590));

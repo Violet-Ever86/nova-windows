@@ -119,7 +119,7 @@ internal sealed record Artwork(int Angle = 0, int Percent = 100, Int32Rect? Samp
 
     internal Skin Apply(Skin source, int layer, bool posterOnly = false)
     {
-        if (Angle is < -180 or > 180 || Percent is < 1 or > 800 || (Sample != null && layer >= 0))
+        if (Angle is < -180 or > 180 || Percent is < 1 or > 800 || (layer >= 0 && (Sample != null || Percent != 100)))
             throw new InvalidDataException("旋转范围为 −180° 至 180°，缩放范围为 1% 至 800%。");
         var next = source.Copy();
         string old = layer < 0 ? source.Frame : source.Layers[layer]["image"];
@@ -159,11 +159,10 @@ internal sealed record Artwork(int Angle = 0, int Percent = 100, Int32Rect? Samp
         {
             var item = next.Layers[layer];
             int size = Math.Max(1, (int)Math.Round(int.Parse(item["width"], CultureInfo.InvariantCulture) *
-                Percent / 100d * width / original.PixelWidth));
+                (double)width / original.PixelWidth));
             if (size > 512 || size * height > 512 * width)
                 throw new InvalidDataException("装饰显示尺寸不能超过 512 × 512，请降低缩放比例。");
             item["width"] = size.ToString(CultureInfo.InvariantCulture);
-            if (Angle == 0) return next;
             item["image"] = key;
         }
         next.Assets[key] = Pictures.Encode(result);

@@ -54,7 +54,8 @@ public partial class MainWindow
         Row(label, box);
     }
 
-    void Number(string label, string value, double min, double max, Action<string> apply, double step = 1)
+    void Number(string label, string value, double min, double max, Action<string> apply, double step = 1,
+                Func<double>? automatic = null)
     {
         var line = new DockPanel();
         var box = new TextBox { Text = value, TextAlignment = TextAlignment.Center, ToolTip = $"{min} – {max}" };
@@ -67,7 +68,12 @@ public partial class MainWindow
             Edit(() => apply(next), false);
             if (page == FramePage) DrawSlices();
         }
-        void Nudge(int dir) => SetValue(double.Parse(value, CultureInfo.InvariantCulture) + step * dir);
+        void Nudge(int dir)
+        {
+            double current = double.Parse(value, CultureInfo.InvariantCulture);
+            if (current == 0 && automatic != null) current = Math.Round(automatic());
+            SetValue(current + step * dir);
+        }
         var dec = ActionButton("−", () => Nudge(-1));
         var inc = ActionButton("+", () => Nudge(1));
         DockPanel.SetDock(inc, Dock.Right);
@@ -192,8 +198,9 @@ public partial class MainWindow
                 Inspector.Children.Add(ActionButton("旋转与缩放", () => EditArtwork(false)));
                 Inspector.Children.Add(ActionButton("取样重建框体", () => EditArtwork(true)));
                 Options("包围方式", ["完整框体", "仅主词块"], ["classic", "layered"], doc.Layout, v => doc.Layout = v);
-                Number("最小宽度", $"{doc.MinFrameWidth}", 0, Skin.MaxFrameWidth, v => doc.MinFrameWidth = int.Parse(v));
-                Hint("逻辑像素，含左右留白 · 0 为自动");
+                Number("最小宽度", $"{doc.MinFrameWidth}", 0, Skin.MaxFrameWidth, v => doc.MinFrameWidth = int.Parse(v),
+                       automatic: () => preview?.Frame.Width ?? 0);
+                Hint("逻辑像素，含留白 · 0 为自动");
                 Hint("九宫格 · 原图像素");
                 var frame = FrameImage();
                 foreach (int i in Enumerable.Range(0, 4))
@@ -217,8 +224,6 @@ public partial class MainWindow
     {
         Section.Text = "装饰  /  " + (page + 1).ToString("00");
         Inspector.Children.Add(ActionButton("更换装饰图片", () => ChooseImage(page)));
-        Inspector.Children.Add(ActionButton("旋转与缩放", () => EditArtwork(false)));
-        Hint("拖动画布里的装饰调整位置。重复的每一份共用同一组参数。");
         bool horizontal = d["side"] is "top" or "bottom";
         Options("锚定边", edges, sides, d["side"], v =>
         {
@@ -232,7 +237,6 @@ public partial class MainWindow
         Options("层级", ["框体前方", "框体后方"], ["foreground", "background"], d["layer"], v => d["layer"] = v);
         var art = Pictures.Decode(doc.Assets[d["image"]]);
         void N(string label, string k, int min, int max) => Number(label, d[k], min, max, v => d[k] = v);
-        N("显示宽度", "width", 1, Math.Min(512, 512 * art.PixelWidth / art.PixelHeight));
         N("水平偏移", "x", -512, 512);
         N("垂直偏移", "y", -512, 512);
         N("不透明度 %", "opacity", 0, 100);

@@ -91,7 +91,8 @@ bool Skin::Read(const fs::path& dir) {
     return false;
   for (const auto& kv : spec.scalars)
     if (kv.first != "version" && kv.first != "layout" && kv.first != "frame" &&
-        kv.first != "pinyin" && kv.first != "divider" && kv.first != "min_width")
+        kv.first != "pinyin" && kv.first != "divider" && kv.first != "min_width" &&
+        kv.first != "frame_height")
       return false;
   for (const auto& kv : spec.lists)
     if (kv.first != "slice" && kv.first != "padding" && kv.first != "decorations")
@@ -100,6 +101,7 @@ bool Skin::Read(const fs::path& dir) {
   layered_ = layout == "layered";
   if ((!layered_ && layout != "classic") ||
       (spec.has("min_width") && !Number(spec.str("min_width"), 0, 2048, min_width_)) ||
+      (spec.has("frame_height") && !Number(spec.str("frame_height"), 0, 2048, frame_height_)) ||
       !ReadInsets(spec.lists["slice"], 2048, slice_) ||
       (spec.has("padding") && !ReadInsets(spec.lists["padding"], 256, padding_)) ||
       (spec.has("pinyin") && !ReadColor(spec.str("pinyin"), pinyin)) ||
@@ -336,8 +338,15 @@ Layout Skin::Arrange(const NovaUILayoutView& v, float edge, float letter_pad,
       plan.divider_y = first - 3;
   }
 
-  const auto frame = D2D1::RectF(-padding_.left, top - padding_.top,
-                                right + padding_.right, bottom + padding_.bottom);
+  float above = padding_.top, below = padding_.bottom;
+  if (frame_height_ > 0) {
+    // Resize around the original centre, keeping both edges outside the text.
+    const float spare = (std::max)(0.f, frame_height_ - (bottom - top));
+    above = (std::clamp)(std::floor((spare + above - below) * .5f), 0.f, spare);
+    below = spare - above;
+  }
+  auto& frame = plan.frame;
+  frame = D2D1::RectF(-padding_.left, top - above, right + padding_.right, bottom + below);
   const float fw = frame.right - frame.left, fh = frame.bottom - frame.top;
   auto add = [&](size_t index, D2D1_RECT_F dest, D2D1_RECT_F src, float opacity,
                  int decoration = -1) {

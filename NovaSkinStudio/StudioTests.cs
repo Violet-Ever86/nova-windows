@@ -43,6 +43,7 @@ public partial class MainWindow
             TestLibrary();
             TestMotion(FileAt("dynamic.novaskin"));
             TestArtwork(output);
+            TestCanvasHandles(FileAt("resized.novaskin"));
             LoadSkin(Skin.Example());
             Render();
             Check(preview?.Image != null && preview.Hits.Count == 2, Status.Text);
@@ -154,6 +155,73 @@ public partial class MainWindow
             return 0;
         }
         catch (Exception e) { Console.Error.WriteLine(e); return 1; }
+    }
+
+    void TestCanvasHandles(string file)
+    {
+        var built = new Artwork(Sample: new(0, 0, 4, 3), Side: 4).Apply(Skin.Example(), FramePage);
+        built.Layout = "classic";
+        built.Padding = [5, 10, 5, 10];
+        LoadSkin(built);
+        page = FramePage;
+        Refresh();
+        Render();
+        var initial = preview!.Frame;
+        var content = preview.Content;
+        bool Has(HandleKind kind) => Surface.Children.OfType<Border>().Any(b => Equals(b.Tag, kind));
+        Check(Has(HandleKind.Top) && Has(HandleKind.Bottom) && !Has(HandleKind.Rotate), "Frame handles");
+        void Resize(HandleKind kind, double dy)
+        {
+            adjustment = new(doc, FramePage, kind, new(), new(), 1.5, initial.Height, 512);
+            MoveHandle(new Point(0, dy));
+            Render();
+            Check(doc.FrameHeight == 0 && preview!.Frame.Height != initial.Height, "Preview without commit");
+            EndAdjustment(true);
+        }
+        Resize(HandleKind.Top, -6);
+        Check(doc.FrameHeight == Math.Round(initial.Height) + 8 && preview!.Frame.Height == doc.FrameHeight,
+              "Height starts from the finished frame");
+        Undo(null, null);
+        Render();
+        Check(doc.FrameHeight == 0 && preview!.Frame == initial, "Undo height");
+        Resize(HandleKind.Bottom, -6);
+        Check(doc.FrameHeight == Math.Round(initial.Height) - 8 && preview!.Frame.Height == doc.FrameHeight &&
+              preview.Frame.Width == initial.Width && preview.Content.Size == content.Size, "Shrink without reflow");
+        Check(built.Assets.All(a => ReferenceEquals(doc.Assets[a.Key], a.Value)) && doc.Slice.SequenceEqual(built.Slice) &&
+              doc.Padding.SequenceEqual(built.Padding) && doc.Layers.Count == built.Layers.Count, "Preserve artwork");
+        Packages.Save(doc, file);
+        var reopened = Packages.Open(file);
+        Check(reopened.FrameHeight == doc.FrameHeight && reopened.FrameHeight > 0, "Reopen height");
+        reopened.FrameHeight = 0;
+        Check(!Encoding.UTF8.GetString(reopened.Seal()["skin.yaml"]).Contains("frame_height"), "Omit auto height");
+        page = 0;
+        Refresh();
+        Render();
+        Check(Has(HandleKind.Rotate) && Has(HandleKind.Scale) && !Has(HandleKind.Top), "Decoration handles");
+        var anchor = new Point(30, 0);
+        var saved = doc;
+        int steps = undo.Count;
+        adjustment = new(doc, page, HandleKind.Scale, anchor, new(), 1, 0, 512);
+        MoveHandle(new Point(60, 0));
+        Render();
+        Check(preview!.Hits[0].Bounds.Width == 58 && doc.Layers[0]["width"] == "29", "Scale preview");
+        EndAdjustment(false);
+        Check(doc == saved && undo.Count == steps && preview!.Hits[0].Bounds.Width == 29, "Cancel scale");
+        adjustment = new(doc, page, HandleKind.Scale, anchor, new(), 1, 0, 512);
+        MoveHandle(new Point(60, 0));
+        EndAdjustment(true);
+        Check(doc.Layers[0]["width"] == "58" && doc.Assets["spark.png"] == saved.Assets["spark.png"], "Scale without raster loss");
+        Undo(null, null);
+        adjustment = new(doc, page, HandleKind.Rotate, anchor, new(), 1, 0, 512);
+        MoveHandle(new Point(30, 30));
+        Render();
+        MoveHandle(new Point(0, 30));
+        EndAdjustment(true);
+        Check(undo.Count == steps + 1 && doc.Layers[0]["image"] != "spark.png" &&
+              doc.Layers[1]["image"] == "spark.png", "One undo for rotation and shared asset isolation");
+        Undo(null, null);
+        Check(doc.Layers[0]["image"] == "spark.png", "Undo drag");
+        Console.WriteLine("PASS: canvas frame edges, rotate, scale, cancel, undo, archive, shared artwork");
     }
 }
 #endif

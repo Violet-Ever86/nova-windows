@@ -7,7 +7,7 @@ namespace NovaSkinStudio;
 internal partial class ArtworkWindow : Window
 {
     readonly Skin source;
-    readonly int layer, w, h;
+    readonly int w, h;
     readonly bool rebuild, animated;
     readonly DispatcherTimer refresh = new() { Interval = TimeSpan.FromMilliseconds(110) };
     double zoom = 1;
@@ -15,15 +15,14 @@ internal partial class ArtworkWindow : Window
     bool updating;
     internal Skin? Result { get; private set; }
 
-    internal ArtworkWindow(MainWindow owner, Skin skin, int index, bool sample)
+    internal ArtworkWindow(MainWindow owner, Skin skin, bool sample)
     {
         InitializeComponent();
         if (owner.IsLoaded) Owner = owner;
         Resources = owner.Resources;
         source = skin;
-        layer = index;
         rebuild = sample;
-        string key = index < 0 ? skin.Frame : skin.Layers[index]["image"];
+        string key = skin.Frame;
         animated = skin.Assets.ContainsKey(key + ".motion.txt");
         var image = Pictures.Decode(skin.Assets[key]);
         w = image.PixelWidth;
@@ -179,14 +178,13 @@ internal partial class ArtworkWindow : Window
         try
         {
             var settings = Settings();
-            var next = settings.Apply(source, layer, posterOnly: true);
+            var next = settings.Apply(source, -1, posterOnly: true);
             using var rendered = Packages.Run(next.Seal(), 1, 400);
             PreviewImage.Source = rendered.Image;
-            var result = Pictures.Decode(next.Assets[layer < 0 ? next.Frame : next.Layers[layer]["image"]]);
+            var result = Pictures.Decode(next.Assets[next.Frame]);
             Output.Source = result;
             Message.Foreground = (Brush)FindResource("Muted");
-            Message.Text = layer < 0 ? $"框体   {result.PixelWidth} × {result.PixelHeight} px   ·   切片   {string.Join(" / ", next.Slice)}" :
-                $"装饰   ·   显示宽度 {next.Layers[layer]["width"]} px";
+            Message.Text = $"框体   {result.PixelWidth} × {result.PixelHeight} px   ·   切片   {string.Join(" / ", next.Slice)}";
             Confirm.IsEnabled = rebuild || settings.Angle != 0 || settings.Percent != 100;
         }
         catch (Exception ex) { Error(ex); }
@@ -196,7 +194,7 @@ internal partial class ArtworkWindow : Window
     {
         try
         {
-            var next = Settings().Apply(source, layer);
+            var next = Settings().Apply(source, -1);
             Packages.Run(next.Seal(), -2);
             Result = next;
             DialogResult = true;

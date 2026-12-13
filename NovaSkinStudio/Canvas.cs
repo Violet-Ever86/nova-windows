@@ -6,7 +6,7 @@ namespace NovaSkinStudio;
 
 public partial class MainWindow
 {
-    const double Gutter = 14;
+    const double Gutter = 34;
     readonly float[] scales = [1, 1.25f, 1.5f, 2];
     Packages.Preview? preview;
     readonly System.Windows.Threading.DispatcherTimer playback = new();
@@ -82,11 +82,13 @@ public partial class MainWindow
     void Render()
     {
         timer.Stop();
-        ClosePreview();
         try
         {
             var dpi = scales[Scale.SelectedIndex];
-            preview = Packages.Run(doc.Seal(), Sample.SelectedIndex, (int)Limit.Value, dpi);
+            var displayed = adjustment?.Apply(true) ?? doc;
+            var rendered = Packages.Run(displayed.Seal(), Sample.SelectedIndex, (int)Limit.Value, dpi);
+            ClosePreview();
+            preview = rendered;
             var bmp = preview.Image!;
             double fit = 1 / VisualTreeHelper.GetDpi(this).DpiScaleX;
             if (Fit.IsChecked == true && Viewport.ActualWidth > 32 && Viewport.ActualHeight > 32)
@@ -115,13 +117,15 @@ public partial class MainWindow
                 foreach (var hit in preview.Hits)
                     if (hit.Layer == page) Outline(hit.Bounds, Brushes.MediumSlateBlue, false);
             }
+            DrawHandles(preview);
             SaveBtn.IsEnabled = true;
             UpdatePlayback();
             string kind = preview.Delay > 0 ? "动态预览" : "原生预览";
-            Report($"{kind}  ·  {bmp.PixelWidth} × {bmp.PixelHeight} px     /     {doc.Layers.Count} 个装饰     /     拖动装饰定位，点击框体编辑留白");
+            Report(adjustment?.Summary ?? $"{kind}  ·  框体 {preview.Frame.Width:0} × {preview.Frame.Height:0}     /     {doc.Layers.Count} 个装饰");
         }
         catch (Exception ex)
         {
+            if (adjustment != null) { Report(ex.Message, true); return; }
             ClosePreview();
             Surface.Children.Clear();
             SaveBtn.IsEnabled = false;
@@ -206,9 +210,18 @@ public partial class MainWindow
         };
         Surface.MouseMove += (_, e) =>
         {
-            if (drag != null) DragTo(e.GetPosition(this));
+            if (adjustment != null) MoveHandle(e.GetPosition(this));
+            else if (drag != null) DragTo(e.GetPosition(this));
             else Surface.Cursor = Hit(e.GetPosition(Surface)) < 0 ? Cursors.Arrow : Cursors.SizeAll;
         };
+        Surface.MouseLeftButtonUp += (_, e) =>
+        {
+            if (adjustment == null) return;
+            MoveHandle(e.GetPosition(this));
+            EndAdjustment(true);
+            e.Handled = true;
+        };
+        Surface.LostMouseCapture += (_, _) => EndAdjustment(false);
         GridEditor.MouseMove += (_, e) =>
         {
             if (drag != null) DragTo(e.GetPosition(this));

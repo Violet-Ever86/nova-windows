@@ -130,6 +130,25 @@ void check(const fs::path& dir) {
   auto up = skin->Arrange(v, 10, 8, true);
   assert(up.layers[0].dest.top == 100 && up.layers[8].dest.bottom == 188);
 
+  // Adjust the finished main frame without changing the content or the alternatives.
+  auto height = [&](int value) {
+    fixture(dir, "padding: [4, 10, 6, 6]\nframe_height: " + std::to_string(value) + "\n" + config);
+    return Skin::Load(entry);
+  };
+  assert(!height(-1) && !height(2049));
+  auto automatic = height(0)->Arrange(v, 10, 8, true);
+  auto taller = height(124)->Arrange(v, 10, 8, true);
+  auto shorter = height(94)->Arrange(v, 10, 8, true);
+  auto tight = height(12)->Arrange(v, 10, 8, true);
+  assert(automatic.frame.top == 90 && automatic.frame.bottom == 194);
+  assert(taller.frame.top == 80 && taller.frame.bottom == 204);
+  assert(shorter.frame.top == 95 && shorter.frame.bottom == 189);
+  assert(tight.frame.top == 100 && tight.frame.bottom == 188);
+  assert(taller.frame.right == shorter.frame.right && taller.divider_y == shorter.divider_y);
+  assert(taller.layers[9].dest.top == automatic.layers[9].dest.top - 10);
+  assert(taller.layers[10].dest.top == automatic.layers[10].dest.top);
+  fixture(dir, config);
+
   ComPtr<IDWriteFactory> dw;
   assert(SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,
       __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(dw.GetAddressOf()))));

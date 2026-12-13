@@ -37,8 +37,8 @@ internal sealed class Skin
     };
     public string Frame = "frame.png", Layout = "layered", Pinyin = "#5147BC", Divider = "#CCC9F6";
     public int[] Slice = [12, 12, 12, 12], Padding = [16, 3, 16, 3];
-    public const int MaxFrameWidth = 2048;
-    public int MinFrameWidth;
+    public const int MaxFrameWidth = 2048, MaxFrameHeight = 2048;
+    public int MinFrameWidth, FrameHeight;
     public List<Values> Layers = [];
     public Dictionary<string, byte[]> Assets = new(StringComparer.OrdinalIgnoreCase);
 
@@ -46,6 +46,7 @@ internal sealed class Skin
     {
         Origin = Origin, Meta = new(Meta), Theme = new(Theme), Frame = Frame, Layout = Layout, Pinyin = Pinyin,
         Divider = Divider, Slice = [.. Slice], Padding = [.. Padding], MinFrameWidth = MinFrameWidth,
+        FrameHeight = FrameHeight,
         Layers = Layers.Select(x => new Values(x)).ToList(),
         Assets = new(Assets, StringComparer.OrdinalIgnoreCase)
     };
@@ -107,6 +108,7 @@ internal sealed class Skin
             Origin = "皮肤包", Meta = Group("meta/"), Theme = Group("theme/"), Frame = fields["frame"],
             Layout = fields.GetValueOrDefault("layout", "classic"), Pinyin = fields.GetValueOrDefault("pinyin", ""),
             MinFrameWidth = int.Parse(fields.GetValueOrDefault("min_width", "0")),
+            FrameHeight = int.Parse(fields.GetValueOrDefault("frame_height", "0")),
             Divider = fields.GetValueOrDefault("divider", ""), Slice = Edges("slice"), Padding = Edges("padding")
         };
         s.Meta.TryAdd("appearance", s.Theme["appearance"]);
@@ -136,6 +138,8 @@ internal sealed class Skin
     {
         if (MinFrameWidth is < 0 or > MaxFrameWidth)
             throw new InvalidDataException($"框体最小宽度应在 0 至 {MaxFrameWidth} 之间。");
+        if (FrameHeight is < 0 or > MaxFrameHeight)
+            throw new InvalidDataException($"框体高度应在 0 至 {MaxFrameHeight} 之间。");
         if (Slice.Any(v => v < 0) || Padding.Any(v => v is < 0 or > 256) || Layers.Count > 16)
             throw new InvalidDataException("请检查切片、留白和装饰数量。");
         var theme = new StringBuilder("version: 1\n");
@@ -156,6 +160,7 @@ internal sealed class Skin
         spec.AppendLine($"slice: [{string.Join(", ", Slice)}]");
         spec.AppendLine($"padding: [{string.Join(", ", Padding)}]");
         if (MinFrameWidth > 0) spec.AppendLine($"min_width: {MinFrameWidth}");
+        if (FrameHeight > 0) spec.AppendLine($"frame_height: {FrameHeight}");
         if (Pinyin != "") spec.AppendLine("pinyin: " + Quote(Pinyin));
         if (Divider != "") spec.AppendLine("divider: " + Quote(Divider));
         if (Layers.Count != 0) spec.AppendLine("decorations:");

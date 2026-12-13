@@ -76,6 +76,8 @@ struct PreviewSession {
       return false;
     pixels.resize(w * h * 4);
     const float x = float(r.content_left()), y = float(r.content_top());
+    const auto& frame = r.skin_layout()->frame;
+    rect(-2, x + frame.left, y + frame.top, frame.right - frame.left, frame.bottom - frame.top);
     rect(-1, x, y, float(r.content_width()), float(r.content_height()));
     for (const auto& layer : r.skin_layout()->layers) {
       const auto& d = layer.dest;

@@ -123,7 +123,7 @@ internal static class Packages
             Delay = StudioFrame(Handle, ms, Receive);
             if (Delay < 0) throw new InvalidDataException("动效预览已暂停。");
         }
-        public Rect Content;
+        public Rect Content, Frame;
         public List<(int Layer, Rect Bounds)> Hits = [];
     }
 
@@ -163,7 +163,8 @@ internal static class Packages
                 (index, x, y, w, h) =>
                 {
                     var rect = new Rect(x, y, w, h);
-                    if (index < 0) result.Content = rect;
+                    if (index == -2) result.Frame = rect;
+                    else if (index == -1) result.Content = rect;
                     else result.Hits.Add((index, rect));
                 },
                 result.Receive, out result.Handle);
