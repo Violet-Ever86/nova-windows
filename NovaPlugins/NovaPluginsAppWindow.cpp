@@ -996,7 +996,7 @@ void update_details() {
       SetWindowTextW(g->meta_lbl, L"");
       SetWindowTextW(g->problems_lbl, L"");
 
-      SetWindowTextW(g->btn_primary, action_label(p->type, p->min_studio, L"启用插件").c_str());
+      SetWindowTextW(g->btn_primary, L"启用插件");
       ShowWindow(g->btn_primary, SW_SHOW);
       EnableWindow(g->btn_primary, FALSE);
       ShowWindow(g->btn_update, SW_HIDE);
@@ -1061,7 +1061,7 @@ void update_details() {
       SetWindowTextW(g->btn_primary, L"停用插件");
       EnableWindow(g->btn_primary, !g->busy_task ? TRUE : FALSE);
     } else {
-      SetWindowTextW(g->btn_primary, L"启用插件");
+      SetWindowTextW(g->btn_primary, action_label(p->type, p->min_studio, L"启用插件").c_str());
       EnableWindow(g->btn_primary, !g->busy_task ? TRUE : FALSE);
     }
     InvalidateRect(g->btn_primary, NULL, FALSE);
