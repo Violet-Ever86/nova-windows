@@ -158,3 +158,30 @@ clang++ -std=c++17 -O2 -Wall -Iinclude -DNOVA_STRICT_APP_VERSION -DNOVA_APP_VERS
 grep -q '^✓ ' "$T/ver_strict_ok.txt"
 
 echo "NOVA_APP_VERSION 四模式及严格模式校验：通过"
+
+# 导入词库的插件 ID（nova-windows#38）：C++ (NovaDictImport.h) 和 Swift (DictImporter.swift) 逐行一致，且等于预期。
+# 文件名有中文时后面加文件名 SHA-256 前 8 位：化学2026、医学2026 不能都是 dict-2026（后导入的会覆盖前一个）。
+clang++ -std=c++17 -O2 -Wall -Iinclude nova/tests/plugins/dict_id.cpp -o "$T/dict_id"
+CLANG_MODULE_CACHE_PATH=/tmp/nova-clang-cache SWIFTC_MODULE_CACHE_PATH=/tmp/nova-swift-cache TMPDIR=/tmp \
+  swiftc -parse-as-library "$MACOS/NovaPluginsApp/DictImporter.swift" nova/tests/plugins/dict_id.swift -o "$T/dict_id_swift"
+long_a=$(printf 'a%.0s' $(seq 70))
+long_id="dict-$(printf 'a%.0s' $(seq 50))-de6603d3"
+stems=("化学2026" "医学2026" "化学" "MyDict" "dict-foo" "${long_a}中" "中文-词库_2")
+printf '%s\n' dict-2026-1389b8b7 dict-2026-ff48b658 dict-0316d311 dict-mydict dict-foo "$long_id" dict-2-f8fc0ada >"$T/dict_id_want.txt"
+"$T/dict_id" "${stems[@]}" >"$T/dict_id_cpp.txt"
+"$T/dict_id_swift" "${stems[@]}" >"$T/dict_id_swift.txt"
+diff -u "$T/dict_id_want.txt" "$T/dict_id_cpp.txt" || { echo "C++ 导入词库 ID 和预期不一致"; exit 1; }
+diff -u "$T/dict_id_want.txt" "$T/dict_id_swift.txt" || { echo "Swift 导入词库 ID 和预期不一致"; exit 1; }
+echo "导入词库插件 ID 两端对拍：通过"
+
+# 插件扫描缓存和 SHA-256（nova-windows#44）：sha256 不再整份复制后，块边界前后的长度和 Python 逐个一致；
+# 同一进程里文件没变时用缓存，改内容（大小或修改时间变了）、加文件都重新核对。
+clang++ -std=c++17 -O2 -Wall -Iinclude nova/tests/plugins/scan_cache.cpp -o "$T/scan_cache"
+lens=($(seq 0 200) 1000000)
+"$T/scan_cache" sha "${lens[@]}" >"$T/sha_cpp.txt"
+python3 -I -c 'import hashlib, sys
+for n in sys.argv[1:]: print(hashlib.sha256(b"a" * int(n)).hexdigest())' "${lens[@]}" >"$T/sha_py.txt"
+diff -u "$T/sha_py.txt" "$T/sha_cpp.txt" >/dev/null || { echo "C++ SHA-256 和 Python 不一致"; diff "$T/sha_py.txt" "$T/sha_cpp.txt" | head; exit 1; }
+mkdir -p "$T/cache/builtin" "$T/cache/user/m"
+"$T/scan_cache" cache "$T/cache" >"$T/scan_cache.txt" || { cat "$T/scan_cache.txt"; exit 1; }
+echo "插件扫描缓存、SHA-256 对拍：通过"
