@@ -266,8 +266,8 @@ jobs:
           for x in zrm flypy moqi; do
             cp ".scratch/wanxiang/aux/nova_aux_${x}.txt" "$D/plugins/aux-${x}/codes.tsv"
           done
-          python3 -I -B scripts/novaplugin.py seal "$D"/plugins/aux-*
-          python3 -I -B scripts/novaplugin.py check "$D"/plugins/* \
+          python3 -X utf8 -I -B scripts/novaplugin.py seal "$D"/plugins/aux-*
+          python3 -X utf8 -I -B scripts/novaplugin.py check "$D"/plugins/* \
             --quanpin nova-schema/nova_quanpin.txt \
             --base .scratch/wanxiang/aux/nova_wx.base.txt
 
