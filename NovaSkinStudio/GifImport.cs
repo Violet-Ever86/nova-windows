@@ -118,17 +118,23 @@ internal static class GifImport
         return result;
     }
 
-    static Dictionary<string, byte[]> Compose(string name, GifBitmapDecoder decoder,
-        int w, int h, List<Patch> frames, int plays)
+    internal static (int Width, int Height) AtlasSize(int count, int w, int h)
     {
-        var samples = Sample(frames);
-        int count = samples.Count;
         int cols = Enumerable.Range(1, Math.Min(count, 8192 / w))
             .Where(c => ((count + c - 1) / c) * h <= 8192)
             .OrderBy(c => (count + c - 1) / c * c).FirstOrDefault();
         if (cols == 0 || (long)cols * w * ((count + cols - 1) / cols) * h > MaxPixels)
             throw new InvalidDataException("动效图集过大，请缩小 GIF 尺寸或缩短时长。");
-        int aw = cols * w, ah = (count + cols - 1) / cols * h;
+        return (cols * w, (count + cols - 1) / cols * h);
+    }
+
+    static Dictionary<string, byte[]> Compose(string name, GifBitmapDecoder decoder,
+        int w, int h, List<Patch> frames, int plays)
+    {
+        var samples = Sample(frames);
+        int count = samples.Count;
+        var (aw, ah) = AtlasSize(count, w, h);
+        int cols = aw / w;
         var atlas = new int[aw * ah];
         var canvas = new int[w * h];
         var data = new Dictionary<string, byte[]>();

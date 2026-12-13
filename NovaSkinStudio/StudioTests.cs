@@ -42,6 +42,7 @@ public partial class MainWindow
             string FileAt(string file) => Path.Combine(output, file);
             TestLibrary();
             TestMotion(FileAt("dynamic.novaskin"));
+            TestArtwork(output);
             LoadSkin(Skin.Example());
             Render();
             Check(preview?.Image != null && preview.Hits.Count == 2, Status.Text);

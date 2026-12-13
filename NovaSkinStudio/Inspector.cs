@@ -185,10 +185,12 @@ public partial class MainWindow
                     ("chip_radius","词块圆角",0,16,1), ("card_radius","原生圆角",0,24,1),
                     ("row_height","行高倍数",1.1,2.5,.05), ("chip_height","词块高度",1.1,2.5,.05) })
                     Number(name, t["shape/" + key], min, max, v => t["shape/" + key] = v, step);
-                Hint("原生底板的圆角仅用于基础主题。图片框体的外观由 PNG 和九宫格切片决定。");
+                Hint("原生底板的圆角仅用于基础主题。图片框体的外观由素材和九宫格切片决定。");
                 break;
             case FramePage:
                 Section.Text = "框体与留白";
+                Inspector.Children.Add(ActionButton("旋转与缩放", () => EditArtwork(false)));
+                Inspector.Children.Add(ActionButton("取样重建框体", () => EditArtwork(true)));
                 Options("包围方式", ["完整框体", "仅主词块"], ["classic", "layered"], doc.Layout, v => doc.Layout = v);
                 Hint("九宫格 · 原图像素");
                 var frame = FrameImage();
@@ -213,6 +215,7 @@ public partial class MainWindow
     {
         Section.Text = "装饰  /  " + (page + 1).ToString("00");
         Inspector.Children.Add(ActionButton("更换装饰图片", () => ChooseImage(page)));
+        Inspector.Children.Add(ActionButton("旋转与缩放", () => EditArtwork(false)));
         Hint("拖动画布里的装饰调整位置。重复的每一份共用同一组参数。");
         bool horizontal = d["side"] is "top" or "bottom";
         Options("锚定边", edges, sides, d["side"], v =>

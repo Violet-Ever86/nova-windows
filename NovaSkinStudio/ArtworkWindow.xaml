@@ -1,0 +1,90 @@
+<Window x:Class="NovaSkinStudio.ArtworkWindow" x:ClassModifier="internal"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Width="890" Height="630" MinWidth="720" MinHeight="510" WindowStartupLocation="CenterOwner"
+    Background="#F4F5FA" Foreground="#242945" FontFamily="Microsoft YaHei UI" FontSize="13" UseLayoutRounding="True">
+  <DockPanel Background="#F4F5FA" Margin="18,14,18,14">
+    <DockPanel DockPanel.Dock="Bottom" Margin="0,14,0,0">
+      <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+        <Button Content="取消" IsCancel="True" MinWidth="74"/>
+        <Button x:Name="Confirm" Content="确认修改" Click="Accept" MinWidth="100" Foreground="White" Background="#584DD4"/>
+      </StackPanel>
+      <TextBlock x:Name="Message" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,12,0"/>
+    </DockPanel>
+    <Grid>
+      <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="14"/><ColumnDefinition Width="248"/></Grid.ColumnDefinitions>
+      <Grid.RowDefinitions><RowDefinition Height="1.6*"/><RowDefinition Height="12"/><RowDefinition/></Grid.RowDefinitions>
+      <Border Background="White" CornerRadius="8" Padding="12">
+        <DockPanel>
+          <DockPanel DockPanel.Dock="Top" Margin="0,0,0,9">
+            <ComboBox x:Name="Zoom" Width="100" DockPanel.Dock="Right" SelectedIndex="0" ToolTip="原图查看比例">
+              <ComboBoxItem>适应画布</ComboBoxItem><ComboBoxItem>100%</ComboBoxItem><ComboBoxItem>200%</ComboBoxItem>
+              <ComboBoxItem>400%</ComboBoxItem><ComboBoxItem>800%</ComboBoxItem><ComboBoxItem>1600%</ComboBoxItem>
+            </ComboBox>
+            <TextBlock x:Name="SourceTitle" VerticalAlignment="Center" FontSize="15" FontWeight="SemiBold"/>
+          </DockPanel>
+          <ScrollViewer x:Name="Viewport" Background="{DynamicResource Paper}" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+            <Canvas x:Name="Board" HorizontalAlignment="Center" VerticalAlignment="Center" Background="Transparent" ClipToBounds="True">
+              <Image x:Name="Original" Stretch="Fill" RenderOptions.BitmapScalingMode="NearestNeighbor"/>
+              <Rectangle x:Name="Outline" Stroke="#5A45E0" StrokeThickness="1.5" Fill="#205A45E0" IsHitTestVisible="False"/>
+            </Canvas>
+          </ScrollViewer>
+        </DockPanel>
+      </Border>
+      <Border Grid.Row="2" Background="White" CornerRadius="8" Padding="12">
+        <DockPanel>
+          <TextBlock DockPanel.Dock="Top" Text="候选窗预览" FontWeight="SemiBold" FontSize="15" Margin="0,0,0,9"/>
+          <Border Background="{DynamicResource Paper}" Padding="9">
+            <Image x:Name="PreviewImage" StretchDirection="DownOnly"/>
+          </Border>
+        </DockPanel>
+      </Border>
+      <Border Grid.Column="2" Grid.RowSpan="3" Background="White" CornerRadius="8" Padding="14">
+        <DockPanel>
+          <DockPanel DockPanel.Dock="Top" Margin="0,0,0,14">
+            <Button DockPanel.Dock="Right" Content="重置" Click="Reset" Padding="9,4"/>
+            <TextBlock x:Name="ToolTitle" FontWeight="SemiBold" FontSize="15" VerticalAlignment="Center"/>
+          </DockPanel>
+          <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Margin="0,0,4,0">
+              <StackPanel x:Name="GeometryTools">
+                <DockPanel><TextBlock Text="角度（°）" VerticalAlignment="Center"/><TextBox x:Name="Angle" Width="76" HorizontalAlignment="Right"/></DockPanel>
+                <Slider x:Name="Degrees" Minimum="-180" Maximum="180" TickFrequency="1" IsSnapToTickEnabled="True" Margin="0,10"/>
+                <UniformGrid Columns="2" Margin="0,0,0,22">
+                  <Button Content="↶ 90°" Click="TurnLeft" ToolTip="逆时针旋转 90°"/><Button Content="↷ 90°" Click="TurnRight" ToolTip="顺时针旋转 90°"/>
+                </UniformGrid>
+                <DockPanel><TextBlock Text="等比缩放（%）" VerticalAlignment="Center"/><TextBox x:Name="Percent" Width="76" HorizontalAlignment="Right"/></DockPanel>
+                <Slider x:Name="Ratio" Minimum="1" Maximum="800" TickFrequency="1" IsSnapToTickEnabled="True" Margin="0,10"/>
+                <UniformGrid Columns="3"><Button Content="50%" Click="Preset"/><Button Content="100%" Click="Preset"/><Button Content="200%" Click="Preset"/></UniformGrid>
+              </StackPanel>
+              <StackPanel x:Name="RebuildTools">
+                <TextBlock Text="取样位置" Margin="0,0,0,6"/>
+                <ComboBox x:Name="Side" Margin="0,0,0,14">
+                  <ComboBoxItem>水平 · 上边</ComboBoxItem><ComboBoxItem>水平 · 下边</ComboBoxItem>
+                  <ComboBoxItem>垂直 · 左边</ComboBoxItem><ComboBoxItem>垂直 · 右边</ComboBoxItem>
+                  <ComboBoxItem>左上角</ComboBoxItem><ComboBoxItem>右上角</ComboBoxItem>
+                  <ComboBoxItem>左下角</ComboBoxItem><ComboBoxItem>右下角</ComboBoxItem>
+                </ComboBox>
+                <TextBlock Text="选区（原图像素）" Margin="0,0,0,6"/>
+                <UniformGrid Columns="2" Rows="2" Margin="0,0,0,12">
+                  <DockPanel Margin="0,0,6,6"><TextBlock Text="X" Width="22" VerticalAlignment="Center"/><TextBox x:Name="LeftPx"/></DockPanel>
+                  <DockPanel Margin="0,0,0,6"><TextBlock Text="Y" Width="22" VerticalAlignment="Center"/><TextBox x:Name="TopPx"/></DockPanel>
+                  <DockPanel Margin="0,0,6,6"><TextBlock Text="宽" Width="22" VerticalAlignment="Center"/><TextBox x:Name="WidthPx"/></DockPanel>
+                  <DockPanel Margin="0,0,0,6"><TextBlock Text="高" Width="22" VerticalAlignment="Center"/><TextBox x:Name="HeightPx"/></DockPanel>
+                </UniformGrid>
+                <StackPanel x:Name="EdgeTools">
+                  <TextBlock Text="边缘纹理" Margin="0,0,0,6"/>
+                  <ComboBox x:Name="Pattern" Margin="0,0,0,15"><ComboBoxItem>镜像平铺</ComboBoxItem><ComboBoxItem>拉伸</ComboBoxItem></ComboBox>
+                  <DockPanel><TextBlock Text="圆角（px）" VerticalAlignment="Center"/><TextBox x:Name="Radius" Width="76" HorizontalAlignment="Right"/></DockPanel>
+                  <Slider x:Name="Rounding" Minimum="0" Maximum="256" TickFrequency="1" IsSnapToTickEnabled="True" Margin="0,10"/>
+                </StackPanel>
+              </StackPanel>
+              <TextBlock Text="处理结果" Margin="0,16,0,6"/>
+              <Border Height="104" Background="{DynamicResource Paper}"><Image x:Name="Output" Margin="4" Stretch="Uniform"/></Border>
+            </StackPanel>
+          </ScrollViewer>
+        </DockPanel>
+      </Border>
+    </Grid>
+  </DockPanel>
+</Window>

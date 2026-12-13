@@ -226,6 +226,18 @@ public partial class MainWindow : Window
     void Frame(object sender, RoutedEventArgs e) => ChooseImage(FramePage);
     void Add(object sender, RoutedEventArgs e) => ChooseImage(doc.Layers.Count);
 
+    void EditArtwork(bool rebuild) => Guard(() =>
+    {
+        var dialog = new ArtworkWindow(this, doc, page, rebuild);
+        if (dialog.ShowDialog() == true) CommitArtwork(dialog.Result!);
+    });
+
+    void CommitArtwork(Skin result)
+    {
+        Edit(() => doc = result);
+        Render();
+    }
+
     void ChooseImage(int index) => Guard(() =>
     {
         var dialog = new OpenFileDialog { Filter = "皮肤图片（PNG、GIF）|*.png;*.gif" };

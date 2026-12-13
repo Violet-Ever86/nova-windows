@@ -173,7 +173,7 @@ internal sealed class Skin
 
 internal static class Pictures
 {
-    public static BitmapSource Decode(byte[] bytes, bool bitmap = false)
+    public static BitmapSource Decode(byte[] bytes, bool bitmap = false, bool atlas = false)
     {
         using var input = new MemoryStream(bytes, false);
         BitmapDecoder decoder = bitmap
@@ -181,7 +181,9 @@ internal static class Pictures
             : new PngBitmapDecoder(input, BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.OnDemand);
         var source = decoder.Frames[0];
         int w = source.PixelWidth, h = source.PixelHeight;
-        if (w is < 1 or > 2048 || h is < 1 or > 2048) throw new InvalidDataException("图片单边上限 2048 像素。");
+        int edge = atlas ? 8192 : 2048;
+        if (w < 1 || h < 1 || w > edge || h > edge || (long)w * h > 12 * 1024 * 1024)
+            throw new InvalidDataException($"图片尺寸超出限制，单边上限 {edge} 像素。");
         var converted = new FormatConvertedBitmap(source, PixelFormats.Pbgra32, null, 0);
         var pixels = new byte[w * h * 4];
         converted.CopyPixels(pixels, w * 4, 0);
