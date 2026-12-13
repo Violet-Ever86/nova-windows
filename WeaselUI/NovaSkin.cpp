@@ -91,7 +91,7 @@ bool Skin::Read(const fs::path& dir) {
     return false;
   for (const auto& kv : spec.scalars)
     if (kv.first != "version" && kv.first != "layout" && kv.first != "frame" &&
-        kv.first != "pinyin" && kv.first != "divider")
+        kv.first != "pinyin" && kv.first != "divider" && kv.first != "min_width")
       return false;
   for (const auto& kv : spec.lists)
     if (kv.first != "slice" && kv.first != "padding" && kv.first != "decorations")
@@ -99,6 +99,7 @@ bool Skin::Read(const fs::path& dir) {
   const auto layout = spec.str("layout", "classic");
   layered_ = layout == "layered";
   if ((!layered_ && layout != "classic") ||
+      (spec.has("min_width") && !Number(spec.str("min_width"), 0, 2048, min_width_)) ||
       !ReadInsets(spec.lists["slice"], 2048, slice_) ||
       (spec.has("padding") && !ReadInsets(spec.lists["padding"], 256, padding_)) ||
       (spec.has("pinyin") && !ReadColor(spec.str("pinyin"), pinyin)) ||
@@ -325,6 +326,8 @@ Layout Skin::Arrange(const NovaUILayoutView& v, float edge, float letter_pad,
       bottom = (std::min)(h, last + edge);
     right = (std::min)(w, main_right + edge);
   }
+  // Grow only the painted frame, including its padding. Keep text and hits anchored.
+  right = (std::max)(right, min_width_ - padding_.left - padding_.right);
   plan.divider_end = right - edge;
   if (divider && last > 0) {
     if (has_blocks && upward && h - last > edge + 4)

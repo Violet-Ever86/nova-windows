@@ -70,6 +70,7 @@ class Skin {
   size_t motion_bytes_ = 12 * 1024 * 1024;
   bool motion_valid_ = true;
   bool layered_ = false;
+  float min_width_ = 0;
   Insets slice_, padding_;
   std::vector<Image> images_;  // Image 0 is the nine-slice frame.
   std::vector<Decoration> decorations_;

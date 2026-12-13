@@ -192,6 +192,8 @@ public partial class MainWindow
                 Inspector.Children.Add(ActionButton("旋转与缩放", () => EditArtwork(false)));
                 Inspector.Children.Add(ActionButton("取样重建框体", () => EditArtwork(true)));
                 Options("包围方式", ["完整框体", "仅主词块"], ["classic", "layered"], doc.Layout, v => doc.Layout = v);
+                Number("最小宽度", $"{doc.MinFrameWidth}", 0, Skin.MaxFrameWidth, v => doc.MinFrameWidth = int.Parse(v));
+                Hint("逻辑像素，含左右留白 · 0 为自动");
                 Hint("九宫格 · 原图像素");
                 var frame = FrameImage();
                 foreach (int i in Enumerable.Range(0, 4))
