@@ -112,6 +112,43 @@ int main(int argc, char** argv) {
              !filtered_on[0].usable(),
          "count=" + std::to_string(filtered_on.size()));
 
+  // 流式 sha256_file 与内存 sha256 一致，且能正确返回前 4 字节与总大小。
+  {
+    std::string digest, head4;
+    int64_t sz = 0;
+    const bool ok = np::sha256_file(model, &digest, &head4, &sz);
+    expect("sha256_file_matches_mem",
+           ok && digest == np::sha256(good) && head4 == "GGUF" &&
+               sz == static_cast<int64_t>(good.size()),
+           digest);
+  }
+
+  // 持久化 .scan_cache.tsv：完整扫描通过后落盘；文件未变时缓存命中。
+  {
+    const fs::path persist_root = root / "persist";
+    const fs::path p_builtin = persist_root / "builtin";
+    const fs::path p_user = persist_root / "user";
+    const fs::path p_m = p_user / "pm";
+    fs::create_directories(p_builtin);
+    fs::create_directories(p_m);
+    const std::string payload = "GGUF" + std::string(10000, 'q');
+    np::write_file(p_m / "model.gguf", payload);
+    np::write_file(p_m / "manifest.yaml",
+                   "id: pm\ntype: model\nname: pm\nversion: 1.0.0\nauthor: t\n"
+                   "license: MIT\narch: gpt2\nfiles:\n  model.gguf: " +
+                       np::sha256(payload) + "\n");
+    auto first = np::scan(p_builtin, p_user);
+    expect("disk_cache_created",
+           first.size() == 1 && first[0].usable() &&
+               first[0].model_size_bytes ==
+                   static_cast<int64_t>(payload.size()) &&
+               fs::exists(p_user / ".scan_cache.tsv"),
+           "size=" + std::to_string(first.empty() ? 0 : first[0].model_size_bytes));
+    auto loaded = np::load_disk_scan_cache(p_user / ".scan_cache.tsv");
+    expect("disk_cache_has_entry", !loaded.empty(),
+           "entries=" + std::to_string(loaded.size()));
+  }
+
   if (failures) {
     std::printf("FAILED %d\n", failures);
     return 1;
