@@ -292,7 +292,7 @@ class Sha256Hasher {
         p += 64;
         len -= 64;
       } else {
-        const size_t take = std::min(len, 64 - buf_len_);
+        const size_t take = (std::min)(len, 64 - buf_len_);
         std::memcpy(buf_ + buf_len_, p, take);
         buf_len_ += take;
         p += take;
@@ -411,7 +411,7 @@ inline bool sha256_file(const fs::path& p,
     const std::streamsize n = in.gcount();
     if (n > 0) {
       if (head.size() < 4) {
-        const size_t need = std::min<size_t>(4 - head.size(), size_t(n));
+        const size_t need = (std::min)(size_t(4 - head.size()), size_t(n));
         head.append(buf, need);
       }
       h.update(buf, static_cast<size_t>(n));
