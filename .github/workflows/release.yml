@@ -48,6 +48,10 @@ jobs:
           echo "vi_version=${VI_VER}" >> "$GITHUB_OUTPUT"
           echo "Building Nova Windows v${VER} (VI=${VI_VER})"
 
+      - name: Disable git autocrlf for patch compatibility
+        shell: bash
+        run: git config --global core.autocrlf false
+
       - name: Checkout nova-windows
         uses: actions/checkout@v4
         with:
@@ -156,6 +160,10 @@ jobs:
       installer_artifact_id: ${{ steps.upload_installer.outputs.artifact-id }}
       installer_name: Nova-${{ needs.build-binaries.outputs.version }}-installer.exe
     steps:
+      - name: Disable git autocrlf for patch compatibility
+        shell: bash
+        run: git config --global core.autocrlf false
+
       - name: Checkout nova-windows
         uses: actions/checkout@v4
         with:
