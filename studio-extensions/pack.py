@@ -15,7 +15,8 @@ plugins = [
 
 def pack(folder, entry, dest):
     meta = dict(**entry, api_version="1", min_nova="1.0.6",
-                author="Nova Skin Lab", license="GPL-3.0")
+                author="Violet by Codex" if entry["type"] == "studio" else "Nova Skin Lab",
+                license="GPL-3.0")
     files = {name: (root / folder / name).read_bytes()
              for name in ("README.md", meta["type"] + ".yaml")}
     manifest = "".join(f"{key}: {value}\n" for key, value in meta.items())
