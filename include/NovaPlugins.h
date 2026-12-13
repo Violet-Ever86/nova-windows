@@ -872,14 +872,14 @@ struct Check {
 
   // files：插件里除 manifest.yaml 以外的文件。syllables：nova_quanpin.txt
   // 的「音节 → 自然码编码」。
-  Check(const Files& files,
-        const std::string& manifest_text,
-        const std::string* folder_name,
-        const Syllables* syllables,
-        const BaseChars* base,
-        const std::string& nova_version = resolve_nova_version(kRawNovaVersion),
-        const std::map<std::string, std::string>* precomputed_hashes =
-            nullptr) {
+  Check(
+      const Files& files,
+      const std::string& manifest_text,
+      const std::string* folder_name,
+      const Syllables* syllables,
+      const BaseChars* base,
+      const std::string& nova_version = resolve_nova_version(kRawNovaVersion),
+      const std::map<std::string, std::string>* precomputed_hashes = nullptr) {
     manifest = parse_manifest(manifest_text, &errors);
     const Manifest& m = manifest;
     for (const auto& key : required_keys())
@@ -2636,8 +2636,8 @@ inline std::optional<Plugin> load_plugin(
   if (f.manifest) {
     const Check check(f.files, *f.manifest, &folder, nullptr, nullptr,
                       resolve_nova_version(kRawNovaVersion), &f.hashes);
-    out = make_plugin(folder, dir, builtin, check, f.errors, &f.files,
-                      &f.sizes);
+    out =
+        make_plugin(folder, dir, builtin, check, f.errors, &f.files, &f.sizes);
   }
   // 读的过程中文件又变了（正在安装、下载）：不记，下次重新读。
   if (!stamp.empty() && folder_stamp(dir) == stamp) {
@@ -2690,7 +2690,8 @@ inline std::vector<Plugin> scan(
     const fs::path& user,
     const std::map<std::string, bool>* only_enabled = nullptr,
     const std::string& only_type = "") {
-  const fs::path cache_file = user.empty() ? fs::path() : user / ".scan_cache.tsv";
+  const fs::path cache_file =
+      user.empty() ? fs::path() : user / ".scan_cache.tsv";
   std::map<std::string, std::string> disk_cache =
       load_disk_scan_cache(cache_file);
   bool disk_dirty = false;
