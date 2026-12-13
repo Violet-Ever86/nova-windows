@@ -81,15 +81,18 @@ void check_studio_dependencies() {
   assert(requirement({studio}, importer.min_studio, on) == Action::Install);
 }
 
-void check_market_profiles() {
+void check_market_profiles(const fs::path& dir) {
   namespace np = nova_plugins;
-  auto valid = [](std::string type, std::string id, std::string profile,
-                  std::string dependency = "") {
-    const std::string file = type + ".yaml";
-    const std::string manifest = "id: " + id + "\ntype: " + type +
+  auto manifest_for = [](const std::string& type, const std::string& id,
+                         const std::string& profile, const std::string& dependency) {
+    return "id: " + id + "\ntype: " + type +
         "\nname: Test\nversion: 1.0.0\napi_version: 1\nauthor: Test\nlicense: GPL-3.0\n" +
-        dependency + "files:\n  " + file + ": " + np::sha256(profile) + "\n";
-    const np::Files files = {{file, profile}};
+        dependency + "files:\n  " + type + ".yaml: " + np::sha256(profile) + "\n";
+  };
+  auto valid = [&](std::string type, std::string id, std::string profile,
+                   std::string dependency = "") {
+    const auto manifest = manifest_for(type, id, profile, dependency);
+    const np::Files files = {{type + ".yaml", profile}};
     const np::Check check(files, manifest, nullptr, nullptr, nullptr);
     return check.errors.empty();
   };
@@ -113,10 +116,29 @@ void check_market_profiles() {
   assert(!valid("importer", "test-format", importer + "custom_count: Scheme_H1/custom_cnt\n", dep));
   assert(!valid("importer", "test-format", importer));
   assert(!valid("importer", "test-format", importer + "script: bad\n", dep));
+
+  // Hit the disk cache before there is any in-process entry for these paths.
+  auto cached = [&](std::string type, std::string id, std::string profile,
+                    std::string dependency = "") {
+    const auto root = dir / id;
+    fs::create_directories(root);
+    np::write_file(root / (type + ".yaml"), profile);
+    np::write_file(root / "manifest.yaml", manifest_for(type, id, profile, dependency));
+    const auto stamp = np::folder_stamp(root);
+    assert(!stamp.empty());
+    std::map<std::string, std::string> disk = {{"u:" + root.u8string(), np::sha256(stamp)}};
+    auto plugin = np::load_plugin(root, false, &disk);
+    assert(plugin && plugin->usable());
+    return *plugin;
+  };
+  const auto editor = cached("studio", "nova-skin-studio", studio);
+  assert(editor.tool_profile.at("layout") == "layered");
+  const auto tool = cached("importer", "test-format", importer, dep);
+  assert(tool.min_studio == "1.0.0" && tool.tool_profile.at("suffix") == "abc");
 }
 
 void check(const fs::path& dir) {
-  check_market_profiles();
+  check_market_profiles(dir);
   const auto entry = dir / "theme.yaml";
   assert(!Skin::Load(entry));
   fixture(dir, config, "not a PNG");
