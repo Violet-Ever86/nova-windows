@@ -13,8 +13,10 @@ component_entry_point_fn LoadEditor(const std::filesystem::path& dir) {
   size_t length = std::size(path);
   if (get_hostfxr_path(path, &length, nullptr) != 0)
     return nullptr;
-  HMODULE fx = LoadLibraryExW(path, nullptr,
-      LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+  static HMODULE fx = nullptr;
+  if (!fx)
+    fx = LoadLibraryExW(path, nullptr,
+        LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
   if (!fx)
     return nullptr;
   auto init = reinterpret_cast<hostfxr_initialize_for_runtime_config_fn>(
@@ -45,7 +47,8 @@ component_entry_point_fn LoadEditor(const std::filesystem::path& dir) {
 extern "C" __declspec(dllexport) int WINAPI ShowStudio(
     HWND owner, const wchar_t* dir, const wchar_t* selected, const wchar_t* profiles) noexcept {
   try {
-    static const auto show = LoadEditor(dir);
+    static component_entry_point_fn show = nullptr;
+    if (!show) show = LoadEditor(dir);
     if (!show)
       return -1;
     void* args[] = {owner, const_cast<wchar_t*>(selected), const_cast<wchar_t*>(profiles)};

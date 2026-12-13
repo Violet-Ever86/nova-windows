@@ -78,16 +78,16 @@
         <StackPanel x:Name="EditorActions" Orientation="Horizontal" DockPanel.Dock="Right">
           <Button x:Name="UndoBtn" Content="撤销" Click="Undo" ToolTip="Ctrl + Z"/>
           <Button x:Name="RedoBtn" Content="重做" Click="Redo" ToolTip="Ctrl + Y"/>
-          <Button Content="导出" Click="Export" ToolTip="导出分享包"/>
-          <Button x:Name="SaveBtn" Content="保存" Click="SaveLocal" ToolTip="保存到我的皮肤 · Ctrl + S"/>
-          <Button Content="应用皮肤" Background="{StaticResource Accent}" Foreground="White"
-                  Margin="9,0,0,0" Padding="18,8" Click="ApplyDocument" ToolTip="保存并应用正在编辑的皮肤"/>
+          <Button Content="导出" Click="Export" ToolTip="导出本地分享包，不会上传、保存到作品库或切换皮肤。"/>
+          <Button x:Name="SaveBtn" Content="保存" Click="SaveLocal" ToolTip="只保存到「我的皮肤」，不改变正在使用的版本。"/>
+          <Button x:Name="ApplyDraft" Content="保存并应用" Background="{StaticResource Accent}" Foreground="White"
+                  Margin="9,0,0,0" Padding="15,8" Click="ApplyDocument" ToolTip="保存当前编辑稿并切换到这套皮肤。原有作品和默认皮肤都会保留。"/>
         </StackPanel>
         <StackPanel Orientation="Horizontal">
           <Path Data="M16,0 Q18,14 32,16 Q18,18 16,32 Q14,18 0,16 Q14,14 16,0Z" Fill="{StaticResource Accent}" VerticalAlignment="Center"/>
           <TextBlock Text="星语皮肤工坊" FontSize="18" FontWeight="Bold" VerticalAlignment="Center" Margin="9,0,25,0"/>
-          <Button Content="新建" Click="New" ToolTip="从工坊示例新建"/>
-          <Button Content="打开皮肤" Click="Open" ToolTip="Ctrl + O"/>
+          <Button Content="新建" Click="New" ToolTip="从暮色星河示例开始，编辑后点「保存并应用」即可使用。"/>
+          <Button Content="打开皮肤" Click="Open" ToolTip="打开 .novaskin 或兼容的图片皮肤包预览，不会自动应用。"/>
           <Button x:Name="ExtensionsBtn" Content="导入扩展  ▾" Click="Extensions"/>
         </StackPanel>
       </DockPanel>
@@ -109,11 +109,11 @@
             </DataTemplate>
           </ComboBox.ItemTemplate>
         </ComboBox>
-        <Button x:Name="UseWork" Click="ApplyWork" Content="应用" ToolTip="应用列表中已保存的版本"/>
+        <Button x:Name="UseWork" Click="ApplyWork" Content="应用已存版"/>
         <Button x:Name="EditWork" Click="OpenWork" Content="重新载入"/>
         <Button x:Name="CopyWorkButton" Click="CopySelected" Content="复制" ToolTip="创建独立副本"/>
         <Button x:Name="DeleteWork" Click="RemoveWork" Content="删除"/>
-        <Button DockPanel.Dock="Right" x:Name="StopWork" Content="停用" Click="RestoreDefault" ToolTip="恢复默认，跟随系统"/>
+        <Button DockPanel.Dock="Right" x:Name="StopWork" Content="停用" Click="RestoreDefault" ToolTip="恢复默认，按系统明暗使用外观设置中的主题。不会删除自定义作品。"/>
         <TextBlock x:Name="ActiveName" Foreground="{StaticResource Accent}" TextAlignment="Right" Margin="14,0,10,0"
                    VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
       </DockPanel>
@@ -148,7 +148,8 @@
               <Button Content="复制" Click="Duplicate" x:Name="CopyBtn"/>
               <Button Content="删除" Click="Remove" x:Name="RemoveBtn"/>
             </UniformGrid>
-            <Button Content="＋  添加装饰" Background="#E9E7FF" Foreground="{StaticResource Accent}" Margin="3,9,3,0" Click="Add" x:Name="AddBtn"/>
+            <Button Content="＋  添加装饰" Background="#E9E7FF" Foreground="{StaticResource Accent}" Margin="3,9,3,0" Click="Add" x:Name="AddBtn"
+                    ToolTip="添加可单独移动、旋转和缩放的 PNG 或 GIF。画在底图中的图案不会自动拆开。"/>
           </StackPanel>
           <ListBox x:Name="Layers" BorderThickness="0" SelectionChanged="SelectLayer" ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
         </DockPanel>
@@ -171,7 +172,7 @@
               <CheckBox x:Name="Fit" VerticalAlignment="Center" IsChecked="True" Content="适应画布" ToolTip="取消勾选可按原始像素预览"/>
             </WrapPanel>
             <DockPanel DockPanel.Dock="Bottom" Margin="2,12,0,1">
-              <TextBlock Text="内容限宽" Foreground="{StaticResource Muted}"/>
+              <TextBlock Text="内容限宽" Foreground="{StaticResource Muted}" ToolTip="只改变预览中的换行位置。两侧装饰重叠时，请在「框体与留白」调整最小宽度。"/>
               <TextBlock DockPanel.Dock="Right" x:Name="WidthLabel" Width="70" TextAlignment="Right"/>
               <Slider x:Name="Limit" Minimum="130" Maximum="900" Value="520" TickFrequency="10" IsSnapToTickEnabled="True" Margin="12,0,0,0"/>
             </DockPanel>
@@ -183,13 +184,14 @@
         <Border Grid.Row="2" Background="White" CornerRadius="10" Padding="14">
           <DockPanel>
             <DockPanel DockPanel.Dock="Top" Margin="0,0,0,9">
-              <Button DockPanel.Dock="Right" Content="更换框体" Click="Frame"/>
+              <Button DockPanel.Dock="Right" Content="更换框体" Click="Frame" ToolTip="替换可伸缩的底图。只想调高或调矮时，直接拖动预览中的上下边缘。"/>
               <StackPanel VerticalAlignment="Center">
                 <TextBlock FontWeight="SemiBold" FontSize="15" Text="九宫格切片"/>
                 <TextBlock Text="拖动四条切线，保留四角原始比例" FontSize="12" Foreground="{StaticResource Muted}"/>
               </StackPanel>
             </DockPanel>
-            <Canvas x:Name="GridEditor" Background="{StaticResource Paper}" ClipToBounds="True"/>
+            <Canvas x:Name="GridEditor" Background="{StaticResource Paper}" ClipToBounds="True"
+                    ToolTip="切片决定底图哪些部分不拉伸；留白决定文字与框边的距离。"/>
           </DockPanel>
         </Border>
       </Grid>

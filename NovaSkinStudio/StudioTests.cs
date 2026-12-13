@@ -21,9 +21,17 @@ public partial class MainWindow
     void Snapshot(string path)
     {
         var root = (FrameworkElement)Content;
-        root.Measure(new Size(1220, 735));
-        root.Arrange(new Rect(0, 0, 1220, 735));
-        root.UpdateLayout();
+        foreach (int width in new[] { 944, 960, 1220 })
+        {
+            root.Measure(new Size(width, 735));
+            root.Arrange(new Rect(0, 0, width, 735));
+            root.UpdateLayout();
+            double Left(FrameworkElement el) => el.TranslatePoint(new Point(), root).X;
+            Check(Left(ExtensionsBtn) + ExtensionsBtn.ActualWidth <= Left(UndoBtn) &&
+                  Left(ApplyDraft) + ApplyDraft.ActualWidth <= width &&
+                  Left(DeleteWork) + DeleteWork.ActualWidth <= Left(StopWork) &&
+                  Left(StopWork) + StopWork.ActualWidth <= width, $"Toolbar overlap at {width}");
+        }
         Render();
         root.UpdateLayout();
         Check(preview?.Image != null && Surface.Width <= Viewport.ActualWidth &&

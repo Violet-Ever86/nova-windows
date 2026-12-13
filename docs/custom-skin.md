@@ -25,7 +25,7 @@ decorations:
 
 手工制包时，使用[官方打包工具](https://github.com/nova-ime/nova-plugins/blob/main/scripts/novaplugin.py) 依次执行 `python novaplugin.py seal my-theme`、`python novaplugin.py pack my-theme my-theme.novaplugin`、`python novaplugin.py check my-theme.novaplugin`。目录名必须与插件 ID 一致。编辑 PNG 后须重新生成摘要、封包并导入。工坊导出的 `.novaplugin` 已包含清单和图片，不需要再手工打包；单独复制基础主题 YAML 不会带走图片。
 
-**工坊作品直接应用，无须安装主题插件。** 在工坊打开图片包，点击「应用皮肤」保存并切换；「我的皮肤」可切换已保存的版本。停用或删除正在使用的作品会恢复「默认」（跟随系统，保留浅色／深色选择）。旧市场主题仍可在插件中心启用，再从「设置 → 外观 → 主题」选用。
+**工坊作品直接应用，无须安装主题插件。** 在工坊打开图片包，点击「保存并应用」保存并切换；「我的皮肤」中的「应用已存版」只切换到已保存的版本。停用或删除正在使用的作品会恢复「默认」（跟随系统，保留浅色／深色选择）。旧市场主题仍可在插件中心启用，再从「设置 → 外观 → 主题」选用。
 
 若只看到配色，检查 `theme.yaml`、`skin.yaml`、`manifest.yaml` 和引用的 PNG 是否来自同一目录，摘要是否匹配。若画面有图案却没有可移动图层，先看 `decorations`：已经画进 `frame.png` 的内容属于底图，不是独立装饰。
 

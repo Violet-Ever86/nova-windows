@@ -98,6 +98,8 @@ public partial class MainWindow
     void Options(string label, string[] labels, string[] keys, string current, Action<string> set)
     {
         var picker = new ComboBox { ItemsSource = labels, SelectedIndex = Array.IndexOf(keys, current) };
+        if (keys.Contains("repeat"))
+            picker.ToolTip = "固定间隔：框体变宽时按间距追加图案。均分：让各份图案随框宽重新分布。";
         picker.SelectionChanged += (_, _) =>
         {
             if (picker.SelectedIndex >= 0) Edit(() => set(keys[picker.SelectedIndex]));

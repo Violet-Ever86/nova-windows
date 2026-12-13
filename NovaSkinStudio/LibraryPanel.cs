@@ -31,7 +31,7 @@ public partial class MainWindow
         SyncSelection(ViewedId, items);
         var active = items.Find(item => item.Id == current);
         string title = active?.Name ?? (SkinLibrary.Local(current) ? "本地快照" : "外观设置 · " + current);
-        ActiveName.Text = active?.Pending == true ? "修改未应用 · 仍在使用上次快照" : "正在使用：" + title;
+        ActiveName.Text = active?.Pending == true ? "修改未应用 · 正在使用旧版：" + title : "正在使用：" + title;
         ActiveName.ToolTip = ActiveName.Text;
         StopWork.IsEnabled = current != SkinLibrary.Default;
     }
@@ -41,7 +41,9 @@ public partial class MainWindow
         var item = LibraryList.SelectedItem as SkinLibrary.Entry;
         CopyWorkButton.IsEnabled = EditWork.IsEnabled = DeleteWork.IsEnabled = item != null && SkinLibrary.Local(item.Id);
         UseWork.IsEnabled = item != null && (item.Id != SkinLibrary.Default || current != item.Id);
-        UseWork.Content = item != null && item.Id == current && SkinLibrary.Local(item.Id) ? "重新应用" : "应用";
+        bool useDefault = item?.Id == SkinLibrary.Default;
+        UseWork.Content = useDefault ? "应用默认" : "应用已存版";
+        UseWork.ToolTip = useDefault ? "恢复跟随系统的默认外观。" : "只切换到已保存的版本，保留当前草稿。要使用草稿，请点「保存并应用」。";
     }
 
     void ShowDefault(bool show)

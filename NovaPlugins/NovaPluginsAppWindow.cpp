@@ -3,6 +3,7 @@
 #include "NovaMarketplace.h"
 #include "NovaPluginsResource.h"
 #include "NovaPluginStore.h"
+#include <NovaStudioPolicy.h>
 #include <NovaOptions.h>
 #include <WeaselIPC.h>
 #include <WeaselUtility.h>
@@ -395,6 +396,21 @@ bool has_market_update(const np::Plugin& p) {
   if (p.version.empty())
     return !p.builtin;
   return nm::version_less(p.version, me->version);
+}
+
+nova_studio::Action studio_requirement(const std::string& type, const std::string& minimum) {
+  return type == "importer" ? nova_studio::requirement(g->plugins, minimum, nova_store::is_enabled)
+                            : nova_studio::Action::Ready;
+}
+
+std::wstring action_label(const std::string& type, const std::string& minimum,
+                          const std::wstring& ready) {
+  switch (studio_requirement(type, minimum)) {
+    case nova_studio::Action::Install: return L"先安装工坊";
+    case nova_studio::Action::Update: return L"先更新工坊";
+    case nova_studio::Action::Enable: return L"先启用工坊";
+    default: return ready;
+  }
 }
 
 HWND create_ctrl(const wchar_t* cls,
@@ -980,7 +996,7 @@ void update_details() {
       SetWindowTextW(g->meta_lbl, L"");
       SetWindowTextW(g->problems_lbl, L"");
 
-      SetWindowTextW(g->btn_primary, L"启用插件");
+      SetWindowTextW(g->btn_primary, action_label(p->type, p->min_studio, L"启用插件").c_str());
       ShowWindow(g->btn_primary, SW_SHOW);
       EnableWindow(g->btn_primary, FALSE);
       ShowWindow(g->btn_update, SW_HIDE);
@@ -1057,7 +1073,7 @@ void update_details() {
         SetWindowTextW(g->btn_update, (L"需 Nova " + w(me->min_nova_version)).c_str());
         EnableWindow(g->btn_update, FALSE);
       } else {
-        SetWindowTextW(g->btn_update, (L"更新到 v" + w(me->version)).c_str());
+        SetWindowTextW(g->btn_update, action_label(me->type, me->min_studio, L"更新到 v" + w(me->version)).c_str());
         EnableWindow(g->btn_update, !g->busy_task ? TRUE : FALSE);
       }
       ShowWindow(g->btn_update, SW_SHOW);
@@ -1162,21 +1178,12 @@ void update_details() {
   if (incompatible) {
     SetWindowTextW(g->btn_primary, (L"需 Nova " + w(e->min_nova_version)).c_str());
     EnableWindow(g->btn_primary, FALSE);
-  } else if (!inst && e->type == "importer" && !nova_store::studio_ready(g->plugins, e->min_studio)) {
-    SetWindowTextW(g->btn_primary, L"先安装 / 启用工坊");
-    EnableWindow(g->btn_primary, !g->busy_task);
-  } else if (inst) {
-    const bool can_update =
-        !e->version.empty() && (inst->version.empty() ? !inst->builtin : nm::version_less(inst->version, e->version));
-    if (can_update) {
-      SetWindowTextW(g->btn_primary, (L"更新到 v" + w(e->version)).c_str());
-      EnableWindow(g->btn_primary, !g->busy_task ? TRUE : FALSE);
-    } else {
-      SetWindowTextW(g->btn_primary, L"已安装 · 查看设置");
-      EnableWindow(g->btn_primary, TRUE);
-    }
+  } else if (inst && !has_market_update(*inst)) {
+    SetWindowTextW(g->btn_primary, L"已安装 · 查看设置");
+    EnableWindow(g->btn_primary, TRUE);
   } else {
-    SetWindowTextW(g->btn_primary, L"一键安装");
+    const auto ready = inst ? L"更新到 v" + w(e->version) : L"一键安装";
+    SetWindowTextW(g->btn_primary, action_label(e->type, e->min_studio, ready).c_str());
     EnableWindow(g->btn_primary, !g->busy_task ? TRUE : FALSE);
   }
   InvalidateRect(g->btn_primary, NULL, FALSE);
@@ -1412,6 +1419,27 @@ bool confirm_model_risk(const std::string& name,
                      MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES;
 }
 
+// Clearing search synchronously repopulates the list. Keep no selection references across it.
+bool redirect_to_studio(const std::string& type, std::string minimum) {
+  const auto action = studio_requirement(type, minimum);
+  if (action == nova_studio::Action::Ready)
+    return false;
+  const bool enable = action == nova_studio::Action::Enable;
+  if (!enable) {
+    const auto* studio = find_market_entry("nova-skin-studio");
+    if (!studio || studio->type != "studio" || !nova_studio::compatible(studio->version, minimum)) {
+      set_status(L"当前市场没有星语皮肤工坊 ≥ " + w(minimum) + L"，请刷新市场或导入兼容的工坊包。", true);
+      return true;
+    }
+  }
+  const auto reason = nova_studio::dependency_error(g->plugins, minimum, nova_store::is_enabled);
+  ComboBox_SetCurSel(g->category_combo, 0);
+  SetWindowTextW(g->search_edit, L"");
+  switch_mode(enable ? ViewMode::kInstalled : ViewMode::kMarket, "nova-skin-studio");
+  set_status(w(reason), false);
+  return true;
+}
+
 void start_market_install(const nm::MarketEntry& entry) {
   if (!g)
     return;
@@ -1419,6 +1447,8 @@ void start_market_install(const nm::MarketEntry& entry) {
     set_status(L"当前有安装或导入任务正在进行，请稍候。", true);
     return;
   }
+  if (redirect_to_studio(entry.type, entry.min_studio))
+    return;
   if (entry.type == "model") {
     if (!confirm_model_risk(entry.name, entry.author, entry.license, entry.size))
       return;
@@ -1580,6 +1610,8 @@ void toggle_selected_installed() {
     return;
   }
   const bool next_on = !nova_store::is_enabled(p);
+  if (next_on && redirect_to_studio(p.type, p.min_studio))
+    return;
   const auto reason = nova_store::tool_blocker(p, g->plugins, next_on);
   if (!reason.empty()) {
     set_status(w(reason), true);
@@ -1650,7 +1682,7 @@ void uninstall_selected() {
   notify_server();
 }
 
-void jump_to_installed_plugin(const std::string& plugin_id) {
+void jump_to_installed_plugin(std::string plugin_id) {
   ComboBox_SetCurSel(g->category_combo, 0);
   SetWindowTextW(g->search_edit, L"");
   switch_mode(ViewMode::kInstalled, plugin_id);
@@ -1682,15 +1714,28 @@ void open_skin_tool(std::string selected) {
     return;
   }
   const auto base = nm::center_dir();
-  if (base.empty())
+  if (base.empty()) {
+    set_status(L"无法定位插件中心安装目录。", true);
     return;
+  }
   const auto dir = base / L"studio-host";
-  static HMODULE host = LoadLibraryExW((dir / L"NovaPreview.dll").c_str(), nullptr,
+  for (auto file : {L"NovaPreview.dll", L"NovaSkinStudio.dll", L"NovaSkinStudio.deps.json",
+                    L"NovaSkinStudio.runtimeconfig.json"}) {
+    std::error_code ec;
+    if (!fs::is_regular_file(dir / file, ec)) {
+      set_status(std::wstring(L"工坊组件缺失或不可读：") + file + L"。请用完整安装包修复 Nova。", true);
+      return;
+    }
+  }
+  static HMODULE host = nullptr;
+  if (!host) host = LoadLibraryExW((dir / L"NovaPreview.dll").c_str(), nullptr,
       LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
   using Show = int(WINAPI*)(HWND, const wchar_t*, const wchar_t*, const wchar_t*);
   const auto show = host ? reinterpret_cast<Show>(GetProcAddress(host, "ShowStudio")) : nullptr;
-  if (!show || show(g->hwnd, dir.c_str(), w(selected).c_str(), w(data).c_str()) != 0)
-    set_status(L"工坊加载失败，请检查插件中心的 studio-host 组件与 .NET 10 桌面运行时 (x64)。", true);
+  if (!show)
+    set_status(L"无法加载工坊组件，请用配套的完整安装包修复 Nova。", true);
+  else if (show(g->hwnd, dir.c_str(), w(selected).c_str(), w(data).c_str()) != 0)
+    set_status(L"工坊未能启动，请检查 .NET 10 桌面运行时 (x64) 和工坊版本。", true);
 }
 
 // MARK: - 模态「源设置…」对话框
@@ -2524,19 +2569,8 @@ LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
           toggle_selected_installed();
         } else if (const nm::MarketEntry* e = selected_market()) {
           const np::Plugin* inst = find_installed_plugin(e->id);
-          const bool can_update =
-              inst && !e->version.empty() &&
-              (inst->version.empty() ? !inst->builtin : nm::version_less(inst->version, e->version));
-          if (inst && !can_update) {
+          if (inst && !has_market_update(*inst)) {
             jump_to_installed_plugin(e->id);
-          } else if (e->type == "importer" && !nova_store::studio_ready(g->plugins, e->min_studio)) {
-            SetWindowTextW(g->search_edit, L"");
-            SendMessageW(g->category_combo, CB_SETCURSEL, 0, 0);
-            if (find_installed_plugin("nova-skin-studio"))
-              jump_to_installed_plugin("nova-skin-studio");
-            else
-              populate_list("nova-skin-studio");
-            set_status(L"请先安装并启用星语皮肤工坊。", false);
           } else {
             start_market_install(*e);
           }

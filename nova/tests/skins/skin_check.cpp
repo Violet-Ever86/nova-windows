@@ -1,5 +1,6 @@
 // Offline integration test: no IME registration or user profile writes.
 #include <NovaPlugins.h>
+#include <NovaStudioPolicy.h>
 #include "NovaRenderer.h"
 #include "NovaSkin.h"
 #include <cassert>
@@ -34,6 +35,50 @@ void fixture(const fs::path& dir, const std::string& spec,
   std::ofstream(dir / "manifest.yaml") << "type: theme\nfiles:\n  skin.yaml: "
       << nova_plugins::sha256(spec) << "\n  tile.png: "
       << nova_plugins::sha256(image) << "\n";
+}
+
+void check_studio_dependencies() {
+  using namespace nova_studio;
+  Plugin studio, importer;
+  studio.id = "nova-skin-studio";
+  studio.type = "studio";
+  studio.version = "1.1.0";
+  importer.id = "ssf-static";
+  importer.name = "SSF";
+  importer.type = "importer";
+  importer.min_studio = "1.1.0";
+  importer.version = "1.0.0";
+  const Enabled on = [](const Plugin&) { return true; };
+  const Enabled off = [](const Plugin&) { return false; };
+  nova_plugins::Manifest host, tool;
+  host.scalars = {{"id", studio.id}, {"type", studio.type}, {"version", studio.version}};
+  tool.scalars = {{"id", importer.id}, {"type", importer.type}, {"version", "1.1.0"},
+                  {"min_studio", importer.min_studio}};
+  assert(check_install(host, {}, off).empty());
+  assert(requirement({}, importer.min_studio, on) == Action::Install);
+  assert(!check_install(tool, {}, on).empty());
+  assert(requirement({studio}, importer.min_studio, off) == Action::Enable);
+  assert(!blocker(importer, {studio}, true, false, off).empty());
+  assert(!check_install(tool, {studio}, off).empty());
+  Plugin older = studio;
+  older.version = "1.0.9";
+  assert(requirement({older}, importer.min_studio, on) == Action::Update);
+  assert(!check_install(tool, {older, importer}, on).empty());
+  assert(requirement({studio}, importer.min_studio, on) == Action::Ready);
+  assert(compatible("1.10", "1.9.0") && compatible("1.1", "1.1.0"));
+  assert(check_install(tool, {studio}, on).empty());
+  assert(check_install(tool, {studio, importer}, on).empty());
+  assert(blocker(importer, {studio}, true, false, on).empty());
+  assert(!blocker(studio, {studio, importer}, false, false, on).empty());
+  assert(blocker(studio, {studio, importer}, false, false, off).empty());
+  assert(!blocker(studio, {studio, importer}, false, true, off).empty());
+  assert(blocker(studio, {studio}, false, true, off).empty());
+  host.scalars["version"] = older.version;
+  assert(!check_install(host, {studio, importer}, off).empty());
+  host.scalars["type"] = "theme";
+  assert(!check_install(host, {studio}, on).empty());
+  studio.problems.push_back("invalid");
+  assert(requirement({studio}, importer.min_studio, on) == Action::Install);
 }
 
 void check_market_profiles() {
@@ -224,6 +269,7 @@ void check(const fs::path& dir) {
 }
 
 int main() {
+  check_studio_dependencies();
   assert(SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED)));
   const auto dir = fs::temp_directory_path() /
                    ("nova-skin-test-" + std::to_string(GetCurrentProcessId()));

@@ -133,6 +133,14 @@ public partial class MainWindow
         RefreshLibrary();
         Check(dirty && SkinName.Text == "编辑中" && Equals(LibraryList.SelectedValue, a),
               "A programmatic refresh must preserve the current draft");
+        UseWork.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+        Check(dirty && SkinLibrary.Current == a && SkinName.Text == "编辑中" &&
+              library.Open(a).Meta["name"] == first.Meta["name"], "Apply saved without overwriting the draft");
+        ApplyDraft.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+        Check(!dirty && SkinLibrary.Current == a && library.Open(a).Meta["name"] == "编辑中" &&
+              !library.List().Single(x => x.Id == a).Pending,
+              "Save and apply current draft");
+        library.Save(first, a, true);
         LoadSkin(first);
         Check(LibraryList.SelectedIndex == -1 && !UseWork.IsEnabled, "New draft detaches from the list");
         library.Delete(b);

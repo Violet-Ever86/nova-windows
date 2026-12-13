@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "NovaPluginStore.h"
+#include <NovaStudioPolicy.h>
 #include <NovaDictImport.h>
 #include <NovaOptions.h>
 #define NOVA_THEME_REGISTRY_ONLY
@@ -54,42 +55,17 @@ bool is_enabled(const np::Plugin& p) {
   return np::is_enabled(choices_map(), p.id, p.builtin, p.type);
 }
 
-static bool compatible(const std::string& have, const std::string& need) {
-  auto a = np::version_tuple(have), b = np::version_tuple(need);
-  a.resize((std::max)(a.size(), b.size()));
-  b.resize(a.size());
-  return a >= b;
-}
-
 bool studio_ready(const std::vector<np::Plugin>& all, const std::string& minimum) {
-  const auto* studio = find(all, "nova-skin-studio", "studio");
-  return studio && is_enabled(*studio) && compatible(studio->version, minimum);
+  return nova_studio::requirement(all, minimum, is_enabled) == nova_studio::Action::Ready;
 }
 
 std::string tool_blocker(const np::Plugin& p, const std::vector<np::Plugin>& all,
                          bool enable, bool remove) {
-  if (enable && p.type == "importer" && !studio_ready(all, p.min_studio))
-    return u8"请先安装并启用星语皮肤工坊 ≥ " + p.min_studio;
-  if (!enable && p.type == "studio")
-    for (const auto& other : all)
-      if (other.type == "importer" && (remove || (other.usable() && is_enabled(other))))
-        return std::string(remove ? u8"请先卸载「" : u8"请先停用「") + other.name + u8"」。";
-  return {};
+  return nova_studio::blocker(p, all, enable, remove, is_enabled);
 }
 
 static std::string check_install(const np::Manifest& m, const std::vector<np::Plugin>& all) {
-  const auto type = m.str("type");
-  if (type == "importer" && !studio_ready(all, m.str("min_studio")))
-    return u8"请先安装并启用星语皮肤工坊 ≥ " + m.str("min_studio");
-  for (const auto& p : all) {
-    if (p.id == m.str("id") && p.type != type &&
-        (type == "studio" || type == "importer" || p.type == "studio" || p.type == "importer"))
-      return u8"不能用不同类型覆盖同名皮肤工具。";
-    if (type == "studio" && p.type == "importer" && p.usable() &&
-        !compatible(m.str("version"), p.min_studio))
-      return u8"该版本不满足「" + p.name + u8"」的依赖。";
-  }
-  return {};
+  return nova_studio::check_install(m, all, is_enabled);
 }
 
 static void sync_theme_plugin_path(const np::Plugin& p, bool on) {
