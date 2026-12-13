@@ -82,7 +82,8 @@ inline bool is_patch_header(const std::string& line) {
 
 }  // namespace detail
 
-// 更新 default.custom.yaml 中的 patch/ascii_composer/switch_key/{Shift,Control}_{L,R}，
+// 更新 default.custom.yaml 中的
+// patch/ascii_composer/switch_key/{Shift,Control}_{L,R}，
 // 保留用户原有的其它配置与注释。
 inline std::string apply_to_default_custom_yaml(const std::string& content,
                                                 const Preset& preset) {
