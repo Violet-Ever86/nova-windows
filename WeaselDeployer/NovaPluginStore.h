@@ -34,7 +34,8 @@ bool studio_ready(const std::vector<nova_plugins::Plugin>& all,
                   const std::string& minimum);
 std::string tool_blocker(const nova_plugins::Plugin& p,
                          const std::vector<nova_plugins::Plugin>& all,
-                         bool enable, bool remove = false);
+                         bool enable,
+                         bool remove = false);
 // 打开或关掉一个插件。模型插件（type == "model"）按 role
 // 各自单选：主模型（primary）和重排模型（reranker）各最多启用一个，打开一个时自动关闭同角色的其他模型插件。
 // 正在用的（打法或辅助码）关不掉，返回 false。成功时会令 NovaPluginsGen 加一。

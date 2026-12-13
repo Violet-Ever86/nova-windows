@@ -34,9 +34,13 @@ class Skin {
  public:
   // Absence, invalid data and unavailable WIC all mean "use theme.yaml".
   static std::unique_ptr<Skin> Load(const std::filesystem::path& theme_path);
-  Layout Arrange(const NovaUILayoutView& view, float edge, float letter_pad,
+  Layout Arrange(const NovaUILayoutView& view,
+                 float edge,
+                 float letter_pad,
                  bool upward) const;
-  bool Paint(ID2D1RenderTarget* target, const Layout& layout, ULONGLONG ms = 0) const;
+  bool Paint(ID2D1RenderTarget* target,
+             const Layout& layout,
+             ULONGLONG ms = 0) const;
   UINT NextFrame(ULONGLONG ms) const;
   bool motion_valid() const { return motion_valid_; }
   std::optional<D2D1_COLOR_F> pinyin, divider;
@@ -64,9 +68,14 @@ class Skin {
     size_t Frame(ULONGLONG ms, UINT& delay) const;
   };
   bool Read(const std::filesystem::path& dir);
-  bool ReadMotion(const std::filesystem::path& dir, const std::string& name,
-                  const std::map<std::string, std::string>& hashes, Image& image);
-  static bool Decode(std::string& bytes, Bitmap& bitmap, UINT edge, size_t& remaining);
+  bool ReadMotion(const std::filesystem::path& dir,
+                  const std::string& name,
+                  const std::map<std::string, std::string>& hashes,
+                  Image& image);
+  static bool Decode(std::string& bytes,
+                     Bitmap& bitmap,
+                     UINT edge,
+                     size_t& remaining);
   size_t poster_pixels_ = 4 * 1024 * 1024, atlas_pixels_ = 12 * 1024 * 1024;
   size_t motion_bytes_ = 12 * 1024 * 1024;
   bool motion_valid_ = true;

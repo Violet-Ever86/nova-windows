@@ -55,16 +55,21 @@ bool is_enabled(const np::Plugin& p) {
   return np::is_enabled(choices_map(), p.id, p.builtin, p.type);
 }
 
-bool studio_ready(const std::vector<np::Plugin>& all, const std::string& minimum) {
-  return nova_studio::requirement(all, minimum, is_enabled) == nova_studio::Action::Ready;
+bool studio_ready(const std::vector<np::Plugin>& all,
+                  const std::string& minimum) {
+  return nova_studio::requirement(all, minimum, is_enabled) ==
+         nova_studio::Action::Ready;
 }
 
-std::string tool_blocker(const np::Plugin& p, const std::vector<np::Plugin>& all,
-                         bool enable, bool remove) {
+std::string tool_blocker(const np::Plugin& p,
+                         const std::vector<np::Plugin>& all,
+                         bool enable,
+                         bool remove) {
   return nova_studio::blocker(p, all, enable, remove, is_enabled);
 }
 
-static std::string check_install(const np::Manifest& m, const std::vector<np::Plugin>& all) {
+static std::string check_install(const np::Manifest& m,
+                                 const std::vector<np::Plugin>& all) {
   return nova_studio::check_install(m, all, is_enabled);
 }
 

@@ -91,19 +91,23 @@ bool Skin::Read(const fs::path& dir) {
     return false;
   for (const auto& kv : spec.scalars)
     if (kv.first != "version" && kv.first != "layout" && kv.first != "frame" &&
-        kv.first != "pinyin" && kv.first != "divider" && kv.first != "min_width" &&
-        kv.first != "frame_height")
+        kv.first != "pinyin" && kv.first != "divider" &&
+        kv.first != "min_width" && kv.first != "frame_height")
       return false;
   for (const auto& kv : spec.lists)
-    if (kv.first != "slice" && kv.first != "padding" && kv.first != "decorations")
+    if (kv.first != "slice" && kv.first != "padding" &&
+        kv.first != "decorations")
       return false;
   const auto layout = spec.str("layout", "classic");
   layered_ = layout == "layered";
   if ((!layered_ && layout != "classic") ||
-      (spec.has("min_width") && !Number(spec.str("min_width"), 0, 2048, min_width_)) ||
-      (spec.has("frame_height") && !Number(spec.str("frame_height"), 0, 2048, frame_height_)) ||
+      (spec.has("min_width") &&
+       !Number(spec.str("min_width"), 0, 2048, min_width_)) ||
+      (spec.has("frame_height") &&
+       !Number(spec.str("frame_height"), 0, 2048, frame_height_)) ||
       !ReadInsets(spec.lists["slice"], 2048, slice_) ||
-      (spec.has("padding") && !ReadInsets(spec.lists["padding"], 256, padding_)) ||
+      (spec.has("padding") &&
+       !ReadInsets(spec.lists["padding"], 256, padding_)) ||
       (spec.has("pinyin") && !ReadColor(spec.str("pinyin"), pinyin)) ||
       (spec.has("divider") && !ReadColor(spec.str("divider"), divider)))
     return false;
@@ -148,20 +152,24 @@ bool Skin::Read(const fs::path& dir) {
     Fields& f = *map;
     for (const auto& kv : f) {
       static const std::set<std::string> keys = {
-          "image", "side", "mode", "width", "x", "y", "spacing", "count",
-          "opacity", "layer"};
+          "image", "side",    "mode",  "width",   "x",
+          "y",     "spacing", "count", "opacity", "layer"};
       if (!keys.count(kv.first))
         return false;
     }
     const auto value = [&](const char* key, const char* fallback) {
       return f.count(key) ? f.at(key) : std::string(fallback);
     };
-    const std::map<std::string, Side> sides = {
-        {"left", Side::Left}, {"right", Side::Right},
-        {"top", Side::Top}, {"bottom", Side::Bottom}};
+    const std::map<std::string, Side> sides = {{"left", Side::Left},
+                                               {"right", Side::Right},
+                                               {"top", Side::Top},
+                                               {"bottom", Side::Bottom}};
     const std::map<std::string, Mode> modes = {
-        {"start", Mode::Start}, {"center", Mode::Center}, {"end", Mode::End},
-        {"repeat", Mode::Repeat}, {"space-between", Mode::Distribute},
+        {"start", Mode::Start},
+        {"center", Mode::Center},
+        {"end", Mode::End},
+        {"repeat", Mode::Repeat},
+        {"space-between", Mode::Distribute},
         {"stretch", Mode::Stretch}};
     auto side = sides.find(f["side"]);
     auto mode = modes.find(value("mode", "center"));
@@ -197,17 +205,21 @@ bool Skin::Read(const fs::path& dir) {
   return true;
 }
 
-bool Skin::ReadMotion(const fs::path& dir, const std::string& name,
-                      const Fields& hashes, Image& image) {
+bool Skin::ReadMotion(const fs::path& dir,
+                      const std::string& name,
+                      const Fields& hashes,
+                      Image& image) {
   const auto track = name + ".motion.txt", sheet = name + ".atlas.png";
-  if (!hashes.count(track) && !hashes.count(sheet)) return true;
+  if (!hashes.count(track) && !hashes.count(sheet))
+    return true;
   std::string data;
   auto read = [&](const std::string& file, size_t limit) {
     return hashes.count(file) && np::valid_file_name(file) &&
            ReadFileBytes(dir / file, limit, data) &&
            np::lower(hashes.at(file)) == np::sha256(data);
   };
-  if (!read(track, 16640)) return false;
+  if (!read(track, 16640))
+    return false;
   std::istringstream input(data);
   input.imbue(std::locale::classic());
   std::string magic;
@@ -223,7 +235,8 @@ bool Skin::ReadMotion(const fs::path& dir, const std::string& name,
       return false;
     prev = ends[i];
   }
-  if (input >> magic || !read(sheet, (std::min<size_t>)(8388608, motion_bytes_)))
+  if (input >> magic ||
+      !read(sheet, (std::min<size_t>)(8388608, motion_bytes_)))
     return false;
   motion_bytes_ -= data.size();
   Bitmap atlas{};
@@ -241,9 +254,11 @@ bool Skin::ReadMotion(const fs::path& dir, const std::string& name,
 
 size_t Skin::Image::Frame(ULONGLONG ms, UINT& delay) const {
   delay = 0;
-  if (ends.empty()) return 0;
+  if (ends.empty())
+    return 0;
   const UINT duration = ends.back();
-  if (plays && ms / duration >= plays) return ends.size() - 1;
+  if (plays && ms / duration >= plays)
+    return ends.size() - 1;
   const UINT t = static_cast<UINT>(ms % duration);
   auto next = std::upper_bound(ends.begin(), ends.end(), t);
   if (!plays || ms / duration + 1 < plays || next + 1 != ends.end())
@@ -256,12 +271,16 @@ UINT Skin::NextFrame(ULONGLONG ms) const {
   for (const auto& image : images_) {
     UINT delay;
     image.Frame(ms, delay);
-    if (delay && (!earliest || delay < earliest)) earliest = delay;
+    if (delay && (!earliest || delay < earliest))
+      earliest = delay;
   }
   return earliest;
 }
 
-bool Skin::Decode(std::string& bytes, Bitmap& image, UINT edge, size_t& remaining) {
+bool Skin::Decode(std::string& bytes,
+                  Bitmap& image,
+                  UINT edge,
+                  size_t& remaining) {
   if (!np::starts_with(bytes, "\x89PNG\r\n\x1a\n"))
     return false;
   ComPtr<IWICImagingFactory> factory;
@@ -272,21 +291,22 @@ bool Skin::Decode(std::string& bytes, Bitmap& image, UINT edge, size_t& remainin
   if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr,
                               CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory))) ||
       FAILED(factory->CreateStream(&stream)) ||
-      FAILED(stream->InitializeFromMemory(
-          reinterpret_cast<BYTE*>(bytes.data()),
-          static_cast<DWORD>(bytes.size()))) ||
-      FAILED(CoCreateInstance(CLSID_WICPngDecoder, nullptr, CLSCTX_INPROC_SERVER,
-                              IID_PPV_ARGS(&decoder))) ||
-      FAILED(decoder->Initialize(stream.Get(), WICDecodeMetadataCacheOnDemand)) ||
+      FAILED(stream->InitializeFromMemory(reinterpret_cast<BYTE*>(bytes.data()),
+                                          static_cast<DWORD>(bytes.size()))) ||
+      FAILED(CoCreateInstance(CLSID_WICPngDecoder, nullptr,
+                              CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&decoder))) ||
+      FAILED(
+          decoder->Initialize(stream.Get(), WICDecodeMetadataCacheOnDemand)) ||
       FAILED(decoder->GetFrame(0, &frame)) ||
-      FAILED(frame->GetSize(&image.width, &image.height)) ||
-      !image.width || !image.height || image.width > edge || image.height > edge)
+      FAILED(frame->GetSize(&image.width, &image.height)) || !image.width ||
+      !image.height || image.width > edge || image.height > edge)
     return false;
   const size_t pixels = image.width * image.height;
-  if (pixels > remaining || FAILED(factory->CreateFormatConverter(&converter)) ||
+  if (pixels > remaining ||
+      FAILED(factory->CreateFormatConverter(&converter)) ||
       FAILED(converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA,
-                                    WICBitmapDitherTypeNone, nullptr, 0,
-                                    WICBitmapPaletteTypeCustom)))
+                                   WICBitmapDitherTypeNone, nullptr, 0,
+                                   WICBitmapPaletteTypeCustom)))
     return false;
   image.pixels.resize(image.width * image.height * 4);
   if (FAILED(converter->CopyPixels(nullptr, image.width * 4,
@@ -297,7 +317,9 @@ bool Skin::Decode(std::string& bytes, Bitmap& image, UINT edge, size_t& remainin
   return true;
 }
 
-Layout Skin::Arrange(const NovaUILayoutView& v, float edge, float letter_pad,
+Layout Skin::Arrange(const NovaUILayoutView& v,
+                     float edge,
+                     float letter_pad,
                      bool upward) const {
   Layout plan;
   float w = static_cast<float>(v.width), h = static_cast<float>(v.height);
@@ -311,10 +333,10 @@ Layout Skin::Arrange(const NovaUILayoutView& v, float edge, float letter_pad,
     const auto& r = hit.rect;
     if (hit.action == NOVA_ACTION_PIN)
       continue;
-    const bool letter = hit.action == NOVA_ACTION_CURSOR ||
-                        hit.action == NOVA_ACTION_LETTER;
-    main_right = (std::max)(main_right, float(r.x + r.width) +
-                                          (letter ? letter_pad : 0.f));
+    const bool letter =
+        hit.action == NOVA_ACTION_CURSOR || hit.action == NOVA_ACTION_LETTER;
+    main_right = (std::max)(main_right,
+                            float(r.x + r.width) + (letter ? letter_pad : 0.f));
     if (hit.action == NOVA_ACTION_FOCUS || hit.action == NOVA_ACTION_SELECT) {
       first = (std::min)(first, float(r.y));
       last = (std::max)(last, float(r.y + r.height));
@@ -328,7 +350,8 @@ Layout Skin::Arrange(const NovaUILayoutView& v, float edge, float letter_pad,
       bottom = (std::min)(h, last + edge);
     right = (std::min)(w, main_right + edge);
   }
-  // Grow only the painted frame, including its padding. Keep text and hits anchored.
+  // Grow only the painted frame, including its padding. Keep text and hits
+  // anchored.
   right = (std::max)(right, min_width_ - padding_.left - padding_.right);
   plan.divider_end = right - edge;
   if (divider && last > 0) {
@@ -346,7 +369,8 @@ Layout Skin::Arrange(const NovaUILayoutView& v, float edge, float letter_pad,
     below = spare - above;
   }
   auto& frame = plan.frame;
-  frame = D2D1::RectF(-padding_.left, top - above, right + padding_.right, bottom + below);
+  frame = D2D1::RectF(-padding_.left, top - above, right + padding_.right,
+                      bottom + below);
   const float fw = frame.right - frame.left, fh = frame.bottom - frame.top;
   auto add = [&](size_t index, D2D1_RECT_F dest, D2D1_RECT_F src, float opacity,
                  int decoration = -1) {
@@ -368,20 +392,29 @@ Layout Skin::Arrange(const NovaUILayoutView& v, float edge, float letter_pad,
       const bool side = d.side == Side::Left || d.side == Side::Right;
       float width = d.mode == Mode::Stretch ? fw : d.width;
       float x = frame.left + d.x, y = frame.top + d.y;
-      if (d.side == Side::Right) x += fw - width;
-      if (d.side == Side::Bottom) y += fh - d.height;
-      float align = d.mode == Mode::Center ? 0.5f : d.mode == Mode::End ? 1.f : 0.f;
-      if (side) y += (fh - d.height) * align;
-      else x += (fw - width) * align;
+      if (d.side == Side::Right)
+        x += fw - width;
+      if (d.side == Side::Bottom)
+        y += fh - d.height;
+      float align = d.mode == Mode::Center ? 0.5f
+                    : d.mode == Mode::End  ? 1.f
+                                           : 0.f;
+      if (side)
+        y += (fh - d.height) * align;
+      else
+        x += (fw - width) * align;
       int count = 1;
       float step = 0;
       if (d.mode == Mode::Repeat) {
-        count = (std::clamp)(1 + int(std::floor((fw - width) / d.spacing)), 0, 128);
+        count =
+            (std::clamp)(1 + int(std::floor((fw - width) / d.spacing)), 0, 128);
         step = d.spacing;
       } else if (d.mode == Mode::Distribute) {
         count = (std::min)(d.count, (std::max)(1, int(fw / width)));
-        if (count > 1) step = (fw - width) / (count - 1);
-        else x += (fw - width) / 2;
+        if (count > 1)
+          step = (fw - width) / (count - 1);
+        else
+          x += (fw - width) / 2;
       }
       const auto& im = images_[d.image];
       for (int i = 0; i < count; ++i, x += step)
@@ -403,23 +436,27 @@ Layout Skin::Arrange(const NovaUILayoutView& v, float edge, float letter_pad,
                       frame.bottom - s.bottom * ky, frame.bottom};
   for (int j = 0; j < 3; ++j)
     for (int i = 0; i < 3; ++i)
-      add(0, D2D1::RectF(dx[i], dy[j], dx[i+1], dy[j+1]),
-          D2D1::RectF(sx[i], sy[j], sx[i+1], sy[j+1]), 1);
+      add(0, D2D1::RectF(dx[i], dy[j], dx[i + 1], dy[j + 1]),
+          D2D1::RectF(sx[i], sy[j], sx[i + 1], sy[j + 1]), 1);
   decorate(false);
   return plan;
 }
 
-bool Skin::Paint(ID2D1RenderTarget* target, const Layout& plan, ULONGLONG ms) const {
+bool Skin::Paint(ID2D1RenderTarget* target,
+                 const Layout& plan,
+                 ULONGLONG ms) const {
   if (target_.Get() != target) {
     target_.Reset();
     bitmaps_.clear();
-    const auto props = D2D1::BitmapProperties(
-        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
-        96, 96);
+    const auto props =
+        D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,
+                                                 D2D1_ALPHA_MODE_PREMULTIPLIED),
+                               96, 96);
     for (const auto& im : images_) {
       ComPtr<ID2D1Bitmap> bmp;
       if (FAILED(target->CreateBitmap(D2D1::SizeU(im.width, im.height),
-                                      im.pixels.data(), im.width * 4, props, &bmp)))
+                                      im.pixels.data(), im.width * 4, props,
+                                      &bmp)))
         return false;
       bitmaps_.push_back(std::move(bmp));
       im.uploaded = 0;
@@ -431,13 +468,15 @@ bool Skin::Paint(ID2D1RenderTarget* target, const Layout& plan, ULONGLONG ms) co
     const auto& im = images_[i];
     UINT delay;
     const auto frame = im.Frame(ms, delay);
-    if (frame == im.uploaded) continue;
+    if (frame == im.uploaded)
+      continue;
     const auto& atlas = im.atlas;
     const UINT cols = atlas.width / im.width;
-    const auto offset = (frame / cols * im.height * atlas.width + frame % cols * im.width) * 4;
+    const auto offset =
+        (frame / cols * im.height * atlas.width + frame % cols * im.width) * 4;
     const auto src = frame ? atlas.pixels.data() + offset : im.pixels.data();
-    if (SUCCEEDED(bitmaps_[i]->CopyFromMemory(nullptr, src,
-                                             (frame ? atlas.width : im.width) * 4)))
+    if (SUCCEEDED(bitmaps_[i]->CopyFromMemory(
+            nullptr, src, (frame ? atlas.width : im.width) * 4)))
       im.uploaded = frame;
   }
   // Snap shared patch edges to the same physical pixel. Independent

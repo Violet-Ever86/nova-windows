@@ -821,8 +821,8 @@ struct Check {
                        u8" 不一致");
     const std::string type = m.str("type");
     static const std::unordered_set<std::string> kTypes = {
-        "shuangpin", "aux",  "table",   "dict",  "theme", "keymap",
-        "phrase",    "hook", "algebra", "model", "punct", "studio", "importer"};
+        "shuangpin", "aux",     "table", "dict",  "theme",  "keymap",  "phrase",
+        "hook",      "algebra", "model", "punct", "studio", "importer"};
     if (!kTypes.count(type)) {
       errors.push_back(
           u8"type 只能是 shuangpin | aux | table | dict | theme | keymap | "
@@ -853,7 +853,8 @@ struct Check {
           };
       const auto extra = kTypeKeys.find(type);
       for (const auto& k : m.keys) {
-        if (!kCommonKeys.count(k) && (extra == kTypeKeys.end() || !extra->second.count(k)) &&
+        if (!kCommonKeys.count(k) &&
+            (extra == kTypeKeys.end() || !extra->second.count(k)) &&
             (m.scalars.count(k) || m.lists.count(k) || m.maps.count(k)))
           errors.push_back(u8"manifest 含有未知字段：" + k);
       }
@@ -1013,18 +1014,21 @@ struct Check {
     const bool studio = type == "studio";
     const std::string profile = type + ".yaml";
     const auto id = manifest.str("id");
-    if (studio != (id == "nova-skin-studio") || manifest.str("api_version") != "1" ||
+    if (studio != (id == "nova-skin-studio") ||
+        manifest.str("api_version") != "1" ||
         !is_valid_nova_version(manifest.str("version").c_str()) ||
         manifest.has("settings") || is_win_reserved_name(id))
       errors.push_back(u8"皮肤工具 ID、版本或接口不兼容");
     if (!studio && (manifest.str("requires") != "nova-skin-studio" ||
                     !is_valid_nova_version(manifest.str("min_studio").c_str())))
-      errors.push_back(u8"导入插件须声明 requires: nova-skin-studio 和 min_studio");
+      errors.push_back(
+          u8"导入插件须声明 requires: nova-skin-studio 和 min_studio");
     for (const auto& kv : files)
       if (kv.first != profile && kv.first != "README.md")
         errors.push_back(u8"皮肤工具只允许配置和说明文件：" + kv.first);
     const auto it = files.find(profile);
-    if (it == files.end() || it->second.size() > 16384 || !valid_utf8(it->second)) {
+    if (it == files.end() || it->second.size() > 16384 ||
+        !valid_utf8(it->second)) {
       errors.push_back(u8"缺少或无效的 " + profile);
       return;
     }
@@ -1032,16 +1036,21 @@ struct Check {
     if (!cfg.maps.empty() || !cfg.lists.empty())
       errors.push_back(u8"工具配置只接受单行字段");
     const std::set<std::string> editor = {
-        "title", "font", "mono", "layout", "frame_fill", "frame_line",
+        "title", "font",  "mono", "layout", "frame_fill", "frame_line",
         "spark", "focus", "text", "pinyin", "divider"};
     const std::set<std::string> rules = {
-        "suffix", "config", "order", "title", "creator", "notice", "font",
-        "mono", "size", "pinyin", "text", "highlight", "secondary", "frame",
-        "horizontal", "vertical", "margins", "candidate_margins", "anchor", "custom_count"};
+        "suffix",    "config",      "order",
+        "title",     "creator",     "notice",
+        "font",      "mono",        "size",
+        "pinyin",    "text",        "highlight",
+        "secondary", "frame",       "horizontal",
+        "vertical",  "margins",     "candidate_margins",
+        "anchor",    "custom_count"};
     for (const auto& kv : cfg.scalars) {
       const auto& k = kv.first;
       const auto& v = kv.second;
-      bool ok = (studio ? editor : rules).count(k) && !v.empty() && v.size() <= 128 &&
+      bool ok = (studio ? editor : rules).count(k) && !v.empty() &&
+                v.size() <= 128 &&
                 v.find_first_of("\r\n\t") == std::string::npos &&
                 v.find('\0') == std::string::npos;
       if (studio) {
@@ -1051,25 +1060,32 @@ struct Check {
           ok &= v.find_first_of("\"\\") == std::string::npos;
         else
           ok &= v.size() == 7 && v[0] == '#' &&
-                v.find_first_not_of("0123456789abcdefABCDEF", 1) == std::string::npos;
+                v.find_first_not_of("0123456789abcdefABCDEF", 1) ==
+                    std::string::npos;
       } else if (k == "suffix") {
-        ok &= v.size() <= 12 && v.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789") == std::string::npos;
+        ok &= v.size() <= 12 &&
+              v.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789") ==
+                  std::string::npos;
       } else if (k == "config") {
         ok &= valid_file_name(v) && ends_with(v, ".ini");
       } else if (k == "order") {
         ok &= v == "RGB" || v == "BGR";
       } else if (k == "custom_count") {
-        // Only the H1 customN family is supported, never arbitrary key templates.
-        ok &= v == "Scheme_H1/custom_cnt" && cfg.str("frame") == "Scheme_H1/pic";
+        // Only the H1 customN family is supported, never arbitrary key
+        // templates.
+        ok &=
+            v == "Scheme_H1/custom_cnt" && cfg.str("frame") == "Scheme_H1/pic";
       } else {
         const auto slash = v.find('/');
-        ok &= slash != std::string::npos && valid_file_name(v.substr(0, slash)) &&
+        ok &= slash != std::string::npos &&
+              valid_file_name(v.substr(0, slash)) &&
               valid_file_name(v.substr(slash + 1));
       }
       if (!ok)
         errors.push_back(u8"不支持的工具配置：" + k);
     }
-    const std::set<std::string> mandatory = {"suffix", "config", "order", "frame", "horizontal", "vertical"};
+    const std::set<std::string> mandatory = {
+        "suffix", "config", "order", "frame", "horizontal", "vertical"};
     for (const auto& k : studio ? editor : mandatory)
       if (cfg.str(k).empty())
         errors.push_back(profile + u8" 缺少 " + k);
@@ -2392,10 +2408,12 @@ inline Plugin make_plugin(const std::string& folder,
   p.homepage = m.str("homepage");
   p.source = m.str("source");
   p.description = m.str("description");
-  if (files && check.errors.empty() && (p.type == "studio" || p.type == "importer")) {
+  if (files && check.errors.empty() &&
+      (p.type == "studio" || p.type == "importer")) {
     p.min_studio = m.str("min_studio");
     std::vector<std::string> errors;
-    p.tool_profile = parse_manifest(files->at(p.type + ".yaml"), &errors).scalars;
+    p.tool_profile =
+        parse_manifest(files->at(p.type + ".yaml"), &errors).scalars;
   }
   p.label = m.get("label") ? m.str("label") : m.str("name", folder);
   if (files) {

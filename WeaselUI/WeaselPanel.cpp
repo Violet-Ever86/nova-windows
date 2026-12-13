@@ -151,18 +151,24 @@ void WeaselPanel::_ClearTimers() {
 void WeaselPanel::_UpdateMotion(bool visible) {
   const auto now = GetTickCount64();
   if (!visible || !m_nova_active || !m_hWnd || !::IsWindowVisible(m_hWnd)) {
-    if (m_motionArmed && m_hWnd) ::KillTimer(m_hWnd, MOTION_TIMER);
+    if (m_motionArmed && m_hWnd)
+      ::KillTimer(m_hWnd, MOTION_TIMER);
     m_motionArmed = false;
-    if (m_motionStart) m_motionElapsed += now - m_motionStart;
+    if (m_motionStart)
+      m_motionElapsed += now - m_motionStart;
     m_motionStart = 0;
     return;
   }
-  if (m_motionArmed) return;
-  // Use elapsed time, not tick counts. Late draws skip frames, never slow a loop.
+  if (m_motionArmed)
+    return;
+  // Use elapsed time, not tick counts. Late draws skip frames, never slow a
+  // loop.
   const auto ms = m_motionElapsed + (m_motionStart ? now - m_motionStart : 0);
   if (const UINT delay = m_nova.NextFrame(ms)) {
-    if (!m_motionStart) m_motionStart = now;
-    m_motionArmed = ::SetTimer(m_hWnd, MOTION_TIMER, (std::max)(33u, delay), nullptr) != 0;
+    if (!m_motionStart)
+      m_motionStart = now;
+    m_motionArmed =
+        ::SetTimer(m_hWnd, MOTION_TIMER, (std::max)(33u, delay), nullptr) != 0;
   }
 }
 
@@ -724,8 +730,10 @@ void WeaselPanel::_RefreshNova() {
       // monitor edge, clip only the paint outside the unmodified content.
       const int ch = int(std::ceil(m_nova.content_height() * scale));
       const int cw = int(std::ceil(m_nova.content_width() * scale));
-      const int y = m_nova_upward ? m_inputPos.top - 2 - ch : m_inputPos.bottom - 4;
-      m_nova.FitMargins((m_nova_left - work.left) / scale, (y - work.top) / scale,
+      const int y =
+          m_nova_upward ? m_inputPos.top - 2 - ch : m_inputPos.bottom - 4;
+      m_nova.FitMargins((m_nova_left - work.left) / scale,
+                        (y - work.top) / scale,
                         (work.right - m_nova_left - cw) / scale,
                         (work.bottom - y - ch) / scale);
     }
@@ -756,9 +764,10 @@ void WeaselPanel::_NovaReposition() {
   if (m_nova.has_skin()) {
     const float scale = m_pD2D->m_dpiScaleLayout;
     x -= int(std::round(m_nova.content_left() * scale));
-    const double beyond = m_nova.height() - m_nova.content_height() -
-                          m_nova.content_top();
-    y += int(std::round((m_nova_upward ? beyond : -m_nova.content_top()) * scale));
+    const double beyond =
+        m_nova.height() - m_nova.content_height() - m_nova.content_top();
+    y += int(
+        std::round((m_nova_upward ? beyond : -m_nova.content_top()) * scale));
   }
   if (y + rcWindow.Height() > work.bottom)
     y = work.bottom - rcWindow.Height();
@@ -922,7 +931,8 @@ void WeaselPanel::DoPaint() {
   m_pD2D->dc->BeginDraw();
   m_pD2D->dc->Clear(D2D1::ColorF({0.0f, 0.0f, 0.0f, 0.0f}));
   if (m_nova_active) {
-    const auto ms = m_motionElapsed + (m_motionStart ? GetTickCount64() - m_motionStart : 0);
+    const auto ms = m_motionElapsed +
+                    (m_motionStart ? GetTickCount64() - m_motionStart : 0);
     m_nova.Paint(m_pD2D->dc.Get(), m_pD2D->m_dpiScaleLayout, m_nova_hover, ms);
   } else if (!hide_candidates) {
     const bool should_draw_background =
@@ -1804,9 +1814,11 @@ LRESULT WeaselPanel::MsgHandler(HWND hwnd,
     case WM_TIMER:
       if (wParam == MOTION_TIMER) {
         ::KillTimer(m_hWnd, MOTION_TIMER);
-        if (!m_motionArmed) return 0;
+        if (!m_motionArmed)
+          return 0;
         m_motionArmed = false;
-        if (m_nova_active && ::IsWindowVisible(m_hWnd)) RedrawWindow();
+        if (m_nova_active && ::IsWindowVisible(m_hWnd))
+          RedrawWindow();
         _UpdateMotion(true);
         return 0;
       }

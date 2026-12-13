@@ -15,7 +15,9 @@
 
 namespace weasel {
 
-namespace skin { struct Layout; }
+namespace skin {
+struct Layout;
+}
 
 class NovaRenderer {
  public:
@@ -30,7 +32,8 @@ class NovaRenderer {
     // Nova theme: colors, fonts, font size and shapes. When set, it wins over
     // face / font_size above (font/size is in points, like on the Mac).
     std::shared_ptr<NovaUITheme> theme;
-    std::filesystem::path theme_path;  // Optional plugin entry, not a search path.
+    std::filesystem::path
+        theme_path;  // Optional plugin entry, not a search path.
   };
 
   NovaRenderer();
@@ -66,7 +69,10 @@ class NovaRenderer {
   void FitMargins(double left, double top, double right, double bottom);
 
   // Paint at the render target's origin. `scale` = dpi / 96.
-  void Paint(ID2D1RenderTarget* rt, float scale, int hover, ULONGLONG ms = 0) const;
+  void Paint(ID2D1RenderTarget* rt,
+             float scale,
+             int hover,
+             ULONGLONG ms = 0) const;
   UINT NextFrame(ULONGLONG ms) const;
   bool motion_valid() const;
 

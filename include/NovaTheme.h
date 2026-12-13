@@ -271,7 +271,8 @@ inline std::wstring wide(const char* s) {
 
 // 工坊作品不占用普通主题或插件的命名空间。版本目录使换图也能刷新缓存。
 inline bool studio_key(const std::wstring& key) {
-  return key.size() == 32 && key.find_first_not_of(L"0123456789abcdef") == std::wstring::npos;
+  return key.size() == 32 &&
+         key.find_first_not_of(L"0123456789abcdef") == std::wstring::npos;
 }
 
 inline bool studio_id(const std::wstring& id) {
@@ -285,7 +286,8 @@ inline bool studio_path(const std::wstring& id, const fs::path& path) {
   const auto root = user_dir().parent_path() / L"studio-skins" / L"active";
   std::error_code ec;
   return version.size() == 65 && version.substr(0, 33) == id.substr(7) + L"-" &&
-         studio_key(version.substr(33)) && path == root / version / L"theme.yaml" &&
+         studio_key(version.substr(33)) &&
+         path == root / version / L"theme.yaml" &&
          fs::is_regular_file(path, ec);
 }
 
@@ -361,7 +363,8 @@ inline fs::path current_path() {
 }
 
 // 外观页和工坊共用同一选择。只变更固定槽位，不重写跟随系统的偏好。
-inline bool apply_selection(const std::wstring& id, const std::wstring& path = L"") {
+inline bool apply_selection(const std::wstring& id,
+                            const std::wstring& path = L"") {
   if (studio_id(id) && !studio_path(id, path))
     return false;
   const auto old_id = reg_string(HKEY_CURRENT_USER, L"NovaTheme");

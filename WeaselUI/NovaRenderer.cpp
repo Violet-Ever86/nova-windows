@@ -170,14 +170,18 @@ double NovaRenderer::content_height() const {
   return impl_->view ? impl_->view->height : 0;
 }
 
-void NovaRenderer::FitMargins(double left, double top, double right, double bottom) {
+void NovaRenderer::FitMargins(double left,
+                              double top,
+                              double right,
+                              double bottom) {
   if (!has_skin())
     return;
   const auto& e = impl_->decoration.extra;
   left_ = (std::clamp)(left, 0., double(e.left));
   top_ = (std::clamp)(top, 0., double(e.top));
   width_ = content_width() + left_ + (std::clamp)(right, 0., double(e.right));
-  height_ = content_height() + top_ + (std::clamp)(bottom, 0., double(e.bottom));
+  height_ =
+      content_height() + top_ + (std::clamp)(bottom, 0., double(e.bottom));
 }
 
 double NovaRenderer::FullHeight(const Style& style) {
@@ -313,8 +317,8 @@ bool NovaRenderer::BuildContent(IDWriteFactory* dwrite,
   height_ = d.view->height;
   if (d.skin) {
     const float pad = d.ui.chip_padding > 0 ? float(d.ui.chip_padding) : 8.f;
-    d.decoration = d.skin->Arrange(*d.view, float(nova_ui_style_edge(&d.ui)),
-                                    pad, upward);
+    d.decoration =
+        d.skin->Arrange(*d.view, float(nova_ui_style_edge(&d.ui)), pad, upward);
     const auto& e = d.decoration.extra;
     FitMargins(e.left, e.top, e.right, e.bottom);
   }
@@ -329,7 +333,10 @@ bool NovaRenderer::motion_valid() const {
   return has_skin() && impl_->skin->motion_valid();
 }
 
-void NovaRenderer::Paint(ID2D1RenderTarget* rt, float scale, int hover, ULONGLONG ms) const {
+void NovaRenderer::Paint(ID2D1RenderTarget* rt,
+                         float scale,
+                         int hover,
+                         ULONGLONG ms) const {
   const Impl& d = *impl_;
   if (!rt || !d.view)
     return;
@@ -362,8 +369,8 @@ void NovaRenderer::Paint(ID2D1RenderTarget* rt, float scale, int hover, ULONGLON
     const float edge = float(nova_ui_style_edge(&d.ui));
     const float y = *d.decoration.divider_y;
     brush->SetColor(*d.skin->divider);
-    rt->DrawLine(D2D1::Point2F(edge, y), D2D1::Point2F(d.decoration.divider_end, y),
-                 brush.Get(), 1);
+    rt->DrawLine(D2D1::Point2F(edge, y),
+                 D2D1::Point2F(d.decoration.divider_end, y), brush.Get(), 1);
   }
   if (v.card && !skinned) {
     NovaUIBox card = {{0, 0, v.width, v.height},
@@ -434,10 +441,11 @@ void NovaRenderer::Paint(ID2D1RenderTarget* rt, float scale, int hover, ULONGLON
     if (!tl)
       continue;
     const bool input = r.font == NOVA_FONT_LETTER ||
-        (i == 0 && d.source->preedit && *d.source->preedit &&
-         d.source->candidate_count > 0 && r.hl_start < 0);
+                       (i == 0 && d.source->preedit && *d.source->preedit &&
+                        d.source->candidate_count > 0 && r.hl_start < 0);
     brush->SetColor(skinned && input && d.skin->pinyin
-                        ? *d.skin->pinyin : ColorOf(theme, r.color));
+                        ? *d.skin->pinyin
+                        : ColorOf(theme, r.color));
     if (r.hl_start >= 0 && r.hl_end > r.hl_start) {
       hl_brush->SetColor(ColorOf(theme, r.hl_color));
       UINT32 start = (UINT32)r.hl_start;

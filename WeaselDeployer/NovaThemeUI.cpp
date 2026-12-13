@@ -258,7 +258,8 @@ Preview* preview_of(HWND hwnd) {
   return reinterpret_cast<Preview*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
 }
 
-void set_preview_theme(HWND hwnd, nova_theme::ThemePtr theme,
+void set_preview_theme(HWND hwnd,
+                       nova_theme::ThemePtr theme,
                        const fs::path& theme_path = {}) {
   Preview* p = preview_of(hwnd);
   if (!p)
