@@ -24,7 +24,7 @@
 #      output/archives/，核对与 Windows 侧 SHA-256 一致并写 SHA256SUMS。
 set -euo pipefail
 cd "$(dirname "$0")/.."
-VERSION="${NOVA_VERSION:-1.0.6.1}"
+VERSION="${NOVA_VERSION:-1.0.6.1.1}"
 HOST="${NOVA_WIN_HOST:-192.168.1.4}"
 WUSER="${NOVA_WIN_USER:-oliver}"
 MACOS="${NOVA_MACOS_DIR:-../nova-macos}"
@@ -102,6 +102,10 @@ if [ -z "${NOVA_SKIP_BUILD:-}" ]; then
   done
   wget_ "C:/nova/src/librime/dist/lib/rime.dll" output/
   wget_ "C:/nova/src/librime/dist/bin/rime_deployer.exe" output/
+  rm -f output/ggml*.dll
+  wget_ "C:/nova/nova-windows/output/ggml.dll" output/
+  wget_ "C:/nova/nova-windows/output/ggml-base.dll" output/
+  scp -O -q -F "$SSHCFG" "$W:C:/nova/nova-windows/output/ggml-cpu-*.dll" output/ || { echo "没取到 ggml-cpu-*.dll"; exit 1; }
 fi
 cp LICENSE.txt output/LICENSE.txt
 
