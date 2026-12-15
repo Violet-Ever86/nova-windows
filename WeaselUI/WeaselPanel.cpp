@@ -657,6 +657,7 @@ void WeaselPanel::_Refresh(bool skin_ready) {
     return;
   }
   m_nova_active = false;
+  _ClearNovaInputMask();
   m_nova_anchored = false;
   m_nova_hover = m_nova_pressed = -1;
   m_nova.Reset();
@@ -700,6 +701,64 @@ NovaRenderer::Style WeaselPanel::_NovaStyle() const {
   st.theme = nova_theme::current(&st.theme_path);
   st.skin_window = m_hWnd;
   return st;
+}
+
+// HTTRANSPARENT alone cannot route clicks to another thread. Keep the DComp
+// visual, but give Windows a layered hit surface with zero alpha outside the
+// original panel. The minimum nonzero alpha makes all native pixels hittable.
+bool WeaselPanel::_SetNovaInputMask(const CSize& size, const RECT& content) {
+  if (size.cx <= 0 || size.cy <= 0 || size.cx > 4194304 / size.cy ||
+      content.left < 0 || content.top < 0 || content.right > size.cx ||
+      content.bottom > size.cy || IsRectEmpty(&content))
+    return false;
+  if (m_nova_mask_size.cx == size.cx && m_nova_mask_size.cy == size.cy &&
+      EqualRect(&m_nova_mask_content, &content))
+    return true;
+
+  HDC dc = CreateCompatibleDC(nullptr);
+  if (!dc)
+    return false;
+  BITMAPINFO info{};
+  info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+  info.bmiHeader.biWidth = size.cx;
+  info.bmiHeader.biHeight = -size.cy;
+  info.bmiHeader.biPlanes = 1;
+  info.bmiHeader.biBitCount = 32;
+  void* bits = nullptr;
+  HBITMAP mask = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+  HGDIOBJ old = mask ? SelectObject(dc, mask) : nullptr;
+  bool ok = false;
+  if (old) {
+    auto pixels = static_cast<DWORD*>(bits);
+    std::fill_n(pixels, size.cx * size.cy, 0u);
+    for (int y = content.top; y < content.bottom; ++y)
+      std::fill_n(pixels + y * size.cx + content.left,
+                  content.right - content.left, 0x01000000u);
+    const auto ex = GetWindowLongPtr(m_hWnd, GWL_EXSTYLE);
+    if ((ex & WS_EX_LAYERED) ||
+        SetWindowLongPtr(m_hWnd, GWL_EXSTYLE, ex | WS_EX_LAYERED)) {
+      POINT origin{};
+      SIZE extent = size;
+      BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+      ok = !!UpdateLayeredWindow(m_hWnd, nullptr, nullptr, &extent, dc,
+                                 &origin, 0, &blend, ULW_ALPHA);
+      m_nova_mask_size = size;
+      m_nova_mask_content = content;
+    }
+    SelectObject(dc, old);
+  }
+  DeleteDC(dc);
+  if (mask)
+    DeleteObject(mask);
+  return ok;
+}
+
+void WeaselPanel::_ClearNovaInputMask() {
+  if (!m_nova_mask_size.cx)
+    return;
+  const auto ex = GetWindowLongPtr(m_hWnd, GWL_EXSTYLE);
+  SetWindowLongPtr(m_hWnd, GWL_EXSTYLE, ex & ~WS_EX_LAYERED);
+  m_nova_mask_size = {};
 }
 
 void WeaselPanel::_RefreshNova(bool skin_ready) {
@@ -771,19 +830,30 @@ void WeaselPanel::_RefreshNova(bool skin_ready) {
     y = work.bottom - size.cy;
   if (y < work.top)
     y = work.top;
+  bool expanded = false;
   if (m_nova.has_skin() &&
-      !ThreadDpiAwarenessScope::UsesPhysicalPixels(m_nova_anchor_dpi)) {
-    // SetWindowPos may scale a logical offset a second time. Keep the native
-    // window bounds and clip the artwork instead of moving its hit targets.
-    m_nova.FitMargins(0, 0, 0, 0);
-  } else if (m_nova.has_skin()) {
+      ThreadDpiAwarenessScope::UsesPhysicalPixels(m_nova_anchor_dpi)) {
     m_nova.FitMargins((x - work.left) / scale, (y - work.top) / scale,
                       (work.right - x - size.cx) / scale,
                       (work.bottom - y - size.cy) / scale, scale);
-    x -= int(std::round(m_nova.content_left() * scale));
-    y -= int(std::round(m_nova.content_top() * scale));
-    size.cx = int(std::ceil(m_nova.width() * scale));
-    size.cy = int(std::ceil(m_nova.height() * scale));
+    const int dx = int(std::round(m_nova.content_left() * scale));
+    const int dy = int(std::round(m_nova.content_top() * scale));
+    const CSize outer(int(std::ceil(m_nova.width() * scale)),
+                      int(std::ceil(m_nova.height() * scale)));
+    if (outer != size &&
+        _SetNovaInputMask(outer, {dx, dy, dx + size.cx, dy + size.cy})) {
+      expanded = true;
+      x -= dx;
+      y -= dy;
+      size = outer;
+    }
+  }
+  if (!expanded) {
+    // Virtualized coordinates or a failed hit surface must never leave an
+    // enlarged input rectangle over the editor.
+    _ClearNovaInputMask();
+    if (m_nova.has_skin())
+      m_nova.FitMargins(0, 0, 0, 0);
   }
   if (!_ResizeWindowTo(size))
     return;
@@ -936,6 +1006,7 @@ void WeaselPanel::_UpdateOffsetY(CRect& arc, CRect& prc) {
 }
 
 bool WeaselPanel::_EnterGdiFallback() {
+  _ClearNovaInputMask();
   m_gdi_fallback = true;
   m_nova.Reset();
   m_nova_active = false;
@@ -1748,6 +1819,7 @@ void WeaselPanel::_CaptureRect(CRect& rect) {
 }
 
 void WeaselPanel::OnDestroy() {
+  m_nova_mask_size = {};
   // ensure timers are cleared and then reset state
   _ClearTimers();
   if (GetCapture() == m_hWnd)

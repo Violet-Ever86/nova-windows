@@ -1,7 +1,8 @@
 #pragma once
 // Test-only replacement for the machine installation lookup. This directory
-// is on the compiler search path only for SkinHostTest.exe.
+// is on the compiler search path only for host and panel tests.
 #include <windows.h>
+#include <nova_ui.h>
 
 #include <atomic>
 #include <filesystem>
@@ -9,6 +10,12 @@
 
 namespace nova_theme {
 inline std::filesystem::path component;
+inline std::shared_ptr<NovaUITheme> panel_theme;
+inline std::filesystem::path panel_skin;
+inline auto current(std::filesystem::path* path) {
+  *path = panel_skin;
+  return panel_theme;
+}
 inline std::atomic<unsigned> lookups{0}, submissions{0};
 
 // Give each real thread pool callback its own lookup gate. Waiting for the

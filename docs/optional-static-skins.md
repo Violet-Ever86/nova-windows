@@ -17,6 +17,8 @@
 
 图片就绪时，隐藏窗口等再次显示后处理，已按下候选时等到松开再处理。单独为图片就绪而刷新时保留悬停，不延后输入空闲计时。面板沿用建立文字锚点时的线程 DPI 上下文，防止直接调用和窗口消息混用坐标。逐显示器 DPI 感知时按工作区裁剪外扩，其他或无法判定的环境将图片限制在原窗口内。后者可能裁掉框边和装饰。
 
+外扩装饰应允许点击下方应用。仅在 `WM_NCHITTEST` 中返回 `HTTRANSPARENT` 时，另一个进程的底窗可能收不到鼠标消息。面板继续用 DirectComposition 绘制，另外用分层窗口的逐像素透明度限定输入区域。原内容矩形的 alpha 为 1，外部为 0。窗口大小和内容矩形都相同时复用上次结果。超过 4,194,304 个物理像素或创建失败时裁掉外扩。切回普通主题或进入 GDI 回退时撤销分层样式。
+
 ### 私有接口 ABI 2
 
 [Api.h](../NovaSkinRenderer/Api.h) 定义唯一导出入口 `NovaSkinGetApi(2)`。此版本号与 `skin.yaml` 的 `version: 1` 各自独立。后台线程初始化 COM 后调用 `open`，只向视图移交 CPU 数据。从首次 `arrange` 开始，`paint` 和 `close` 都由对应视图的绘制线程执行。关闭会话后释放 DLL 引用。
@@ -60,6 +62,18 @@ call WeaselUI\tests\skin-host.cmd "%OUT%\NovaSkinRenderer.dll" "%GRID%" "%EXPORT
 - [组件测试](../NovaSkinRenderer/RendererTest.cpp)覆盖短、长、上下展开、指定高度和极小框体六种布局，以及透明像素、绘制目标切换、资源缺失、损坏和摘要不符。传入导出目录后，额外比较 100%、125%、150%、200% 下同一短布局的全部像素，应输出 `Studio grid-lamp export matches reference pixels.`。
 - [宿主脚本](../WeaselUI/tests/skin-host.cmd)用测试路径代替机器安装位置，调用实际的 `NovaRenderer` 和 `nova-ui`。检查组件按需加载、卸载、ABI 不兼容、列表和词块上下展开、命中与裁剪，以及丢失图片后的回退。脚本末尾自动运行独立的[主题缓存测试](../WeaselUI/tests/ThemeCacheTest.cpp)。它模拟注册表和时钟，检查补装、原路径更新、主题缺失和恢复，成功时输出 `Theme cache tests passed`。
 - [异步测试](../WeaselUI/tests/SkinHostTest.cpp)用事件控制真实线程池回调的先后。比较基础帧与完整图片帧，覆盖调度失败、过期通知、同路径换版、重置、析构，以及连续四次请求只提交两个回调并合并等待项。带工坊导出目录时，整套宿主测试应报告 74 次 D2D/WIC 绘制。
+
+### 候选窗输入区域回归
+
+已构建同一版本的 x64 Release `WeaselUI.lib`、`WeaselIPC.lib` 并设置 `BOOST_ROOT` 后，在上述 x64 命令提示符中运行下列命令。可用第 3 至 5 个参数分别指定静态库目录、nova-ui 头文件目录和测试输出目录。
+
+```bat
+call WeaselUI\tests\panel-mask.cmd "%OUT%\NovaSkinRenderer.dll" "%GRID%\grid-lamp-static"
+```
+
+[隐藏窗口测试](../WeaselUI/tests/PanelMaskTest.cpp)使用方格灯的外扩几何，覆盖上下展开、服务端和进程内标记。检查加载时的基础窗口、图片就绪后的边距和命中、长短候选交替以及切回基础主题后的原始尺寸。测试保持窗口隐藏，不移动鼠标。
+
+跨进程验收另用可见候选窗覆盖独立进程的测试底窗，在两块屏幕各做向上和向下展开。点击四边外扩区时，底窗应各收到一对按下和松开消息，候选回调应为零。点击候选时，底窗应收不到点击，目标回调一次。底窗设为不激活，逐次核对前台焦点。只查命中返回值或最上层窗口无法确认消息送达。
 
 ## 打包和待完成的真实验收
 

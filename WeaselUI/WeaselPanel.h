@@ -55,6 +55,8 @@ class WeaselPanel {
   bool _NovaWanted() const;
   void _Refresh(bool skin_ready);
   void _RefreshNova(bool skin_ready);
+  bool _SetNovaInputMask(const CSize& size, const RECT& content);
+  void _ClearNovaInputMask();
   void _NovaPerform(int hit_index);
   NovaRenderer::Style _NovaStyle() const;
   void _Reposition(bool adj = false);
@@ -138,6 +140,8 @@ class WeaselPanel {
   NovaRenderer m_nova;
   bool m_nova_active = false;
   bool m_nova_anchored = false;
+  SIZE m_nova_mask_size{};
+  RECT m_nova_mask_content{};
   DPI_AWARENESS_CONTEXT m_nova_anchor_dpi = nullptr;
   bool m_nova_upward = false;
   bool m_nova_tracking = false;
