@@ -59,6 +59,11 @@ class NovaRenderer {
                     double max_width,
                     bool upward);
   void Reset();
+  // Empty frames have no paint or hit targets. The panel bounds the lifetime
+  // of any retained artwork or in-flight request.
+  void ResetLayout();
+  void ClearContent(const Style& style);
+  bool WaitingForContent() const;
   // Logical size of the panel (valid after a successful Build).
   double width() const { return width_; }
   double height() const { return height_; }
@@ -98,7 +103,6 @@ class NovaRenderer {
   struct Impl;
 
  private:
-  void ResetLayout();
   Impl* impl_;
   double width_ = 0, height_ = 0;
   double left_ = 0, top_ = 0;

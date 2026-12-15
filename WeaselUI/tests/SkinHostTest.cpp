@@ -162,6 +162,15 @@ void test_async(Graphics& g,
   };
   {
     NovaRenderer host;
+    const NovaUIContent empty{};
+    auto gap = [&](const NovaRenderer::Style& style, bool retained) {
+      REQUIRE(!host.BuildContent(g.dw.Get(), &empty, style, 600, false));
+      REQUIRE(host.WaitingForContent() == retained);
+      REQUIRE(!host.has_skin() && !host.skin_layout());
+      REQUIRE(host.width() == 0 && host.height() == 0);
+      REQUIRE(host.HitTest(0, 0) == -1 && host.BlockEnd(0) == -1);
+    };
+    gap(full, false);
     auto request = start(host, full, dll);
     const unsigned jobs = submissions, attempts = lookups;
     compare(plain, host);
@@ -169,14 +178,21 @@ void test_async(Graphics& g,
     build(host, full);
     REQUIRE(!host.has_skin() && !host.SkinReady());
     message(false);
+    gap(full, true);
     finish(request, true);
     REQUIRE(host.SkinReady() && !host.has_skin());
     build(host, full);
     REQUIRE(!host.SkinReady() && host.has_skin());
     compare(plain, host);
     REQUIRE(g.draw(host, 1.f) == skinned);
+    gap(full, true);
+    gap(full, true);
     build(host, full);
     REQUIRE(host.has_skin() && submissions == jobs && lookups == attempts);
+    REQUIRE(!host.WaitingForContent() && g.draw(host, 1.f) == skinned);
+    gap(base, false);
+    build(host, base);
+    REQUIRE(!host.has_skin());
   }
   {
     // With no test request staged, Submit returns FALSE without dispatching.

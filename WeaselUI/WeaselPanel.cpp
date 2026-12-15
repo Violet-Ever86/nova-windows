@@ -151,7 +151,33 @@ HWND WeaselPanel::hwnd() const {
   return m_hWnd;
 }
 
+void WeaselPanel::_EndSkinGap() {
+  if (m_skinDeadline) {
+    ::KillTimer(m_hWnd, SKIN_GAP_TIMER);
+    m_skinDeadline = 0;
+  }
+}
+
+void WeaselPanel::_UpdateSkinGap() {
+  // Start once per gap, independently of engine idle notifications. A
+  // queued WM_TIMER may belong to an earlier gap, so check its deadline.
+  if (!m_nova.WaitingForContent()) {
+    _EndSkinGap();
+  } else if (!m_skinDeadline) {
+    constexpr UINT grace = 750;
+    m_skinDeadline = GetTickCount64() + grace;
+    if (!::SetTimer(m_hWnd, SKIN_GAP_TIMER, grace, nullptr)) {
+      m_skinDeadline = 0;
+      m_nova.Reset();
+    }
+  } else if (GetTickCount64() >= m_skinDeadline) {
+    _EndSkinGap();
+    m_nova.Reset();
+  }
+}
+
 void WeaselPanel::_ClearTimers() {
+  _EndSkinGap();
   if (!m_hWnd)
     return;
   if (m_clickTimer) {
@@ -348,6 +374,12 @@ void WeaselPanel::ShowWindow(int nCmdShow) {
   }
   if (nCmdShow == SW_HIDE) {
     m_nova_pressed = -1;
+    if (!m_status.composing && m_nova_active) {
+      // A server panel hides between words. Discard the previous input
+      // immediately and allow the next word the same bounded reuse window.
+      m_nova.ResetLayout();
+      _UpdateSkinGap();
+    }
     if (m_idleTimer && m_hWnd) {
       ::KillTimer(m_hWnd, IDLE_TIMER);
       m_idleTimer = 0;
@@ -650,8 +682,12 @@ void WeaselPanel::_Refresh(bool skin_ready) {
     _UpdateIdleTimer();
     return;
   }
+  // Expire even if a busy message queue delayed WM_TIMER.
+  if (m_skinDeadline)
+    _UpdateSkinGap();
   if (_NovaWanted()) {
     _RefreshNova(skin_ready);
+    _UpdateSkinGap();
     // Loading artwork is not user activity. Keep the current idle deadline.
     if (!skin_ready)
       _UpdateIdleTimer();
@@ -661,7 +697,12 @@ void WeaselPanel::_Refresh(bool skin_ready) {
   _ClearNovaInputMask();
   m_nova_anchored = false;
   m_nova_hover = m_nova_pressed = -1;
-  m_nova.Reset();
+  if (!m_preview_mode && m_ctx.nova.on && m_status.composing &&
+      m_ctx.aux.empty())
+    m_nova.ClearContent(_NovaStyle());
+  else
+    m_nova.Reset();
+  _UpdateSkinGap();
   _CreateLayout();
   m_layout->DoLayout();
   bool resized = false;
@@ -1009,6 +1050,7 @@ void WeaselPanel::_UpdateOffsetY(CRect& arc, CRect& prc) {
 bool WeaselPanel::_EnterGdiFallback() {
   _ClearNovaInputMask();
   m_gdi_fallback = true;
+  _EndSkinGap();
   m_nova.Reset();
   m_nova_active = false;
   m_nova_anchored = false;
@@ -2165,6 +2207,10 @@ LRESULT WeaselPanel::MsgHandler(HWND hwnd,
       }
       break;
     case nova_theme::kThemeChanged:
+      if (m_skinDeadline) {
+        _EndSkinGap();
+        m_nova.Reset();
+      }
       nova_theme::refresh_requested = true;
       m_theme_refresh_pending = m_nova_pressed >= 0;
       if (!m_theme_refresh_pending && m_nova_active && ::IsWindowVisible(hwnd) &&
@@ -2244,6 +2290,10 @@ LRESULT WeaselPanel::MsgHandler(HWND hwnd,
         m_autoHideTimer = 0;
         // hide the panel on auto-hide
         ShowWindow(SW_HIDE);
+        return 0;
+      } else if (wParam == SKIN_GAP_TIMER) {
+        if (m_skinDeadline)
+          _UpdateSkinGap();
         return 0;
       } else if (wParam == IDLE_TIMER) {
         ::KillTimer(m_hWnd, IDLE_TIMER);

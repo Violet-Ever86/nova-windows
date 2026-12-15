@@ -76,6 +76,42 @@ void CheckPanel(bool server, bool upward, const fs::path& theme) {
       REQUIRE(hit(outer.left + 1, outer.top + 1) == HTTRANSPARENT);
       REQUIRE(hit(initial.left + 2, initial.top + 2) == HTCLIENT);
     }
+    const auto populated = ctx;
+    ctx.preedit.str.clear();
+    ctx.cinfo.candies.clear();
+    ui.Refresh();
+    REQUIRE(!layered());
+    const unsigned jobs = nova_theme::submissions;
+    if (i == 0) {
+      ctx = populated;
+      ui.Refresh();
+      REQUIRE(layered() && nova_theme::submissions == jobs);
+      ui.status().composing = false;
+      ui.Hide();
+      ui.status().composing = true;
+      ui.Refresh();
+      REQUIRE(layered() && nova_theme::submissions == jobs);
+    } else if (server && upward) {
+      // Pump the actual timer on the hidden panel, without another layout.
+      REQUIRE(GetModuleHandleW(L"NovaSkinRenderer.dll"));
+      MSG message{};
+      const auto end = GetTickCount64() + nova_theme::kTimeout;
+      while (!PeekMessageW(&message, window, WM_TIMER, WM_TIMER, PM_REMOVE)) {
+        REQUIRE(GetTickCount64() < end);
+        Sleep(10);
+      }
+      DispatchMessageW(&message);
+      REQUIRE(!GetModuleHandleW(L"NovaSkinRenderer.dll"));
+      ctx = populated;
+      ui.Refresh();
+      REQUIRE(!layered() && nova_theme::submissions == jobs + 1);
+    } else {
+      if (server) {
+        SendMessageW(window, nova_theme::kThemeChanged, 0, 0);
+        REQUIRE(!GetModuleHandleW(L"NovaSkinRenderer.dll"));
+      }
+      ctx = populated;
+    }
     nova_theme::panel_skin.clear();
     ui.Refresh();
     const RECT plain = Bounds(window);
@@ -98,7 +134,7 @@ int wmain(int argc, wchar_t** argv) try {
   for (bool server : {false, true})
     for (bool upward : {false, true})
       CheckPanel(server, upward, theme);
-  REQUIRE(nova_theme::submissions == 8 && nova_theme::lookups == 8);
+  REQUIRE(nova_theme::submissions == 9 && nova_theme::lookups == 8);
   nova_theme::panel_theme.reset();
   CoUninitialize();
   puts("Hidden panel input mask tests passed.");

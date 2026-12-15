@@ -406,6 +406,22 @@ void NovaRenderer::ResetLayout() {
   width_ = height_ = left_ = top_ = 0;
 }
 
+void NovaRenderer::ClearContent(const Style& style) {
+  const auto& d = *impl_;
+  if ((d.skin || d.pending) && d.style.theme == style.theme &&
+      d.style.theme_path == style.theme_path &&
+      d.style.skin_window == style.skin_window) {
+    ResetLayout();
+  } else {
+    // Don't consume a theme change until there is content to load it for.
+    Reset();
+  }
+}
+
+bool NovaRenderer::WaitingForContent() const {
+  return !impl_->view && (impl_->skin || impl_->pending);
+}
+
 void NovaRenderer::DisableSkin() {
   // Keep the theme identity until it changes. A failed component must not
   // cause an endless cycle of load, paint failure and redraw.
@@ -549,6 +565,16 @@ bool NovaRenderer::BuildContent(IDWriteFactory* dwrite,
   Impl& d = *impl_;
   if (!dwrite || !view)
     return false;
+  // The letters row is laid out next to word blocks, or alone for a single
+  // letter (no blocks yet). With no blocks, no candidates, no preedit and no
+  // letters there is nothing to draw but the empty card (a small dark dot
+  // after the first letter), so show nothing.
+  if (view->block_count == 0 && view->candidate_count == 0 &&
+      (!view->preedit || !*view->preedit) &&
+      (!view->letters || !*view->letters)) {
+    ClearContent(style);
+    return false;
+  }
   NovaUIStyle ui = UIStyleOf(style);
   std::wstring face = style.face, mono;
   if (style.theme) {
@@ -572,16 +598,6 @@ bool NovaRenderer::BuildContent(IDWriteFactory* dwrite,
   d.face = face;
   d.mono = mono;
   d.source = view;
-  // The letters row is laid out next to word blocks, or alone for a single
-  // letter (no blocks yet). With no blocks, no candidates, no preedit and no
-  // letters there is nothing to draw but the empty card (a small dark dot
-  // after the first letter), so show nothing.
-  if (view->block_count == 0 && view->candidate_count == 0 &&
-      (!view->preedit || !*view->preedit) &&
-      (!view->letters || !*view->letters)) {
-    Reset();
-    return false;
-  }
   if (d.layout) {
     nova_ui_layout_free(d.layout);
     d.layout = nullptr;
