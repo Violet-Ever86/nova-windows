@@ -9,6 +9,7 @@
 #include <memory>
 
 namespace nova_theme {
+inline std::atomic<bool> refresh_requested{false};
 inline std::filesystem::path component;
 inline std::shared_ptr<NovaUITheme> panel_theme;
 inline std::filesystem::path panel_skin;

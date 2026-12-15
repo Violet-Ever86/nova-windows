@@ -6,6 +6,7 @@
 #include <NovaDiagLog.h>
 #include <NovaDpiCompat.h>
 #include <NovaTheme.h>
+#include <NovaThemeChange.h>
 #include <WeaselIPC.h>
 #include <algorithm>
 #include <cmath>
@@ -1976,7 +1977,10 @@ LRESULT WeaselPanel::OnLeftClickUp(UINT uMsg, WPARAM wParam, LPARAM lParam) {
     m_nova_pressed = -1;
     // Keep both ends of the click on the same layout. The selection callback
     // can destroy this window, so schedule any deferred refresh before it.
-    if (pressed >= 0 && m_nova.SkinReady())
+    if (pressed >= 0 && m_theme_refresh_pending) {
+      m_theme_refresh_pending = false;
+      ::PostMessageW(m_hWnd, nova_theme::kThemeChanged, 0, 0);
+    } else if (pressed >= 0 && m_nova.SkinReady())
       ::PostMessageW(m_hWnd, NovaRenderer::kSkinReady, 0, 0);
     if (idx >= 0 && idx == pressed)
       _NovaPerform(idx);
@@ -2160,6 +2164,13 @@ LRESULT WeaselPanel::MsgHandler(HWND hwnd,
         }
       }
       break;
+    case nova_theme::kThemeChanged:
+      nova_theme::refresh_requested = true;
+      m_theme_refresh_pending = m_nova_pressed >= 0;
+      if (!m_theme_refresh_pending && m_nova_active && ::IsWindowVisible(hwnd) &&
+          _NovaWanted())
+        _Refresh(true);
+      return 0;
     case NovaRenderer::kSkinReady:
       // An old notification can only wake the current view. Never show a
       // hidden panel or disturb a hit between button down and button up.

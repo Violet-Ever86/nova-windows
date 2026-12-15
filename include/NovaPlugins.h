@@ -2303,6 +2303,7 @@ struct Plugin {
   bool builtin = false;
   bool overrides = false;  // 用户插件，id 和某个内置插件相同（盖住了它）
   bool has_static_skin = false;  // 主题清单列出了 skin.yaml，供插件中心提示选装
+  std::string preview_sha256;  // 仅记录主题预览图的摘要，扫描时不缓存图片
   std::vector<std::string>
       problems;  // 不能用的原因。非空时不出现在输入方式、辅助码的选项里
 
@@ -2415,8 +2416,12 @@ inline Plugin make_plugin_from_manifest(
   p.type = m.str("type");
   if (p.type == "theme" && problems.empty()) {
     const auto items = m.maps.find("files");
-    p.has_static_skin =
-        items != m.maps.end() && items->second.count("skin.yaml");
+    if (items != m.maps.end()) {
+      p.has_static_skin = items->second.count("skin.yaml") != 0;
+      auto preview = items->second.find("preview.png");
+      if (preview != items->second.end())
+        p.preview_sha256 = lower(preview->second);
+    }
   }
   p.name = m.str("name", folder);
   p.version = m.str("version");
@@ -2846,12 +2851,18 @@ inline ImportResult install_folder(
     const std::vector<Plugin>& builtins,
     const Syllables* syllables,
     const std::function<std::optional<BaseChars>()>& base,
-    const std::string& nova_version = resolve_nova_version(kRawNovaVersion)) {
+    const std::string& nova_version = resolve_nova_version(kRawNovaVersion),
+    const std::string& confirmed_manifest = {}) {
   ImportResult r;
   Folder f = read_folder(root);
   if (!f.manifest) {
     r.problems = f.errors;
     r.problems.push_back(u8"没有 manifest.yaml");
+    return r;
+  }
+  // 用户确认后源包可能被替换。清单绑定了每个文件的摘要，下面照常校验全部内容。
+  if (!confirmed_manifest.empty() && sha256(*f.manifest) != confirmed_manifest) {
+    r.failure = u8"确认后插件内容发生变化，请重新导入。";
     return r;
   }
   std::vector<std::string> ignore;

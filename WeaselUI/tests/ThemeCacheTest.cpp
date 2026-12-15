@@ -91,7 +91,7 @@ int wmain(int argc, wchar_t** argv) {
     Check(nova_theme::current() == installed, "unchanged cache");
     // Model a store update with identical paths and preserved timestamps.
     ++generation;
-    tick += 1000;
+    nova_theme::refresh_requested = true;
     const auto updated = nova_theme::current(&resolved);
     Check(updated != installed && resolved == selected, "plugin revision");
     const auto saved = folder / L"saved.yaml";

@@ -1,5 +1,6 @@
 // Exercise a real hidden popup without changing the user's theme or focus.
 #include <NovaTheme.h>
+#include <NovaThemeChange.h>
 #include <WeaselUI.h>
 #include <windowsx.h>
 
@@ -42,6 +43,9 @@ void CheckPanel(bool server, bool upward, const fs::path& theme) {
   const RECT initial = Bounds(window);
   REQUIRE(initial.right > initial.left && initial.bottom > initial.top);
   REQUIRE(!layered() && !IsWindowVisible(window));
+  nova_theme::refresh_requested = false;
+  SendMessageW(window, nova_theme::kThemeChanged, 0, 0);
+  REQUIRE(nova_theme::refresh_requested && !IsWindowVisible(window));
   for (int i = 0; i < 2; i++) {
     auto job = std::make_shared<nova_theme::Request>(nova_theme::component);
     nova_theme::next = job;

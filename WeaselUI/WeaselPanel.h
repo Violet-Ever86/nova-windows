@@ -152,6 +152,7 @@ class WeaselPanel {
   std::vector<RECT> m_gdi_cand_rects;
   int m_nova_hover = -1;
   int m_nova_pressed = -1;
+  bool m_theme_refresh_pending = false;
   int m_nova_scroll = 0;
   // window handle and per-instance click timer
   HWND m_hWnd;
