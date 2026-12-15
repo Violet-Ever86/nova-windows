@@ -708,7 +708,9 @@ void layout() {
         ax = right_x;
         y += btn_h + g->px(6);
       }
-      move_ctrl(btn, ax, y, bw, btn_h);
+      // 说明换行后，旧按钮位置可能已被上方文字覆盖，移动时不能复制旧像素。
+      SetWindowPos(btn, NULL, ax, y, bw, btn_h,
+                   SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS);
       ax += bw + bgap;
     }
   };
