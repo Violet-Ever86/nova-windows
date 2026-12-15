@@ -54,7 +54,6 @@ class WeaselPanel {
   // Nova candidate panel (nova-ui), used when the Nova schema is active.
   bool _NovaWanted() const;
   void _RefreshNova();
-  void _NovaReposition();
   void _NovaPerform(int hit_index);
   NovaRenderer::Style _NovaStyle() const;
   void _Reposition(bool adj = false);

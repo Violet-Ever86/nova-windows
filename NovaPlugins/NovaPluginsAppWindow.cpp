@@ -3,6 +3,7 @@
 #include "NovaMarketplace.h"
 #include "NovaPluginsResource.h"
 #include "NovaPluginStore.h"
+#include "StaticSkinComponent.h"
 #include <NovaOptions.h>
 #include <WeaselIPC.h>
 #include <WeaselUtility.h>
@@ -13,6 +14,7 @@
 
 namespace np = nova_plugins;
 namespace nm = nova_market;
+namespace skin_component = nova_plugins_app::static_skin;
 namespace fs = std::filesystem;
 
 namespace {
@@ -47,6 +49,7 @@ enum : int {
   IDC_BTN_OPEN_DIR = 3022,
   IDC_BTN_HOMEPAGE = 3023,
   IDC_BTN_UNINSTALL = 3024,
+  IDC_BTN_SKIN = 3025,
 
   IDC_README = 3030,
   IDC_STATUS = 3031,
@@ -222,6 +225,7 @@ struct AppWindow {
   size_t batch_total = 0;
   size_t batch_done = 0;
   size_t batch_ok = 0;
+  bool batch_has_skin = false;
   std::vector<std::wstring> batch_failures;
 
   // 左侧分组列表 + 底栏
@@ -244,6 +248,7 @@ struct AppWindow {
 
   HWND btn_primary = NULL;
   HWND btn_update = NULL;
+  HWND btn_skin = NULL;
   HWND btn_open_dir = NULL;
   HWND btn_homepage = NULL;
   HWND btn_uninstall = NULL;
@@ -700,6 +705,7 @@ void layout() {
   };
   place_if_visible(g->btn_primary, g->mode == ViewMode::kMarket ? 132 : 104);
   place_if_visible(g->btn_update, 118);
+  place_if_visible(g->btn_skin, 118);
   place_if_visible(g->btn_open_dir, 86);
   place_if_visible(g->btn_homepage, 86);
   place_if_visible(g->btn_uninstall, 66);
@@ -1036,6 +1042,7 @@ void update_details() {
     return;
 
   g->detail_badges.clear();
+  ShowWindow(g->btn_skin, SW_HIDE);
 
   if (g->mode == ViewMode::kInstalled) {
     const np::Plugin* p = selected_installed();
@@ -1089,6 +1096,16 @@ void update_details() {
                         L"  ·  ID：" + w(p->id);
     if (!p->source.empty())
       meta += L"  ·  来源：" + w(p->source);
+    if (p->usable() && p->has_static_skin) {
+      const auto state = skin_component::inspect(nova_theme::renderer_path());
+      if (state == skin_component::State::Available) {
+        meta += L"\n未安装静态皮肤组件，当前仅使用基础样式。";
+        ShowWindow(g->btn_skin, SW_SHOW);
+        EnableWindow(g->btn_skin, !g->busy_task);
+      } else if (state == skin_component::State::Unavailable) {
+        meta += L"\n此处无法补装组件。可继续用基础样式，或在 Nova 安装包中选装静态皮肤组件。";
+      }
+    }
     if (p->type == "model") {
       meta += L"\n体积：" + format_size(p->model_size_bytes);
       if (!p->model_eval.empty())
@@ -1528,12 +1545,40 @@ void start_update_all() {
     return;
   g->batch_queue = std::move(list);
   g->batch_total = g->batch_queue.size();
+  g->batch_has_skin = false;
   g->batch_done = 0;
   g->batch_ok = 0;
   g->batch_failures.clear();
   const nm::MarketEntry next = g->batch_queue.front();
   g->batch_queue.erase(g->batch_queue.begin());
   start_market_install_impl(next, true);
+}
+
+void offer_skin_component() {
+  if (g->busy_task)
+    return;
+  const auto state = skin_component::inspect(nova_theme::renderer_path());
+  if (state == skin_component::State::Installed)
+    return;
+  g->busy_task = true;
+  if (state == skin_component::State::Unavailable) {
+    MessageBoxW(g->hwnd, L"当前安装目录无法补装静态皮肤组件，主题仍可使用基础样式。\n"
+                         L"如需显示图片，请使用带该组件的 Nova 安装包并勾选安装。",
+                L"Nova 静态皮肤", MB_OK | MB_ICONINFORMATION);
+  } else if (MessageBoxW(g->hwnd,
+                         L"此主题需要静态皮肤组件才能显示图片。现在从本机 Nova 安装目录补装吗？\n\n"
+                         L"无需联网，Windows 可能会请求管理员权限。选择「否」可继续用基础样式，"
+                         L"稍后可在「已安装」的主题详情中补装。",
+                         L"Nova 静态皮肤", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES) {
+    if (skin_component::install(g->hwnd)) {
+      notify_server();
+    } else {
+      MessageBoxW(g->hwnd, L"未完成补装，主题仍可使用基础样式。可在主题详情中重试。",
+                  L"Nova 静态皮肤", MB_OK | MB_ICONINFORMATION);
+    }
+  }
+  g->busy_task = false;
+  update_details();
 }
 
 void finish_market_install(nm::InstallOutcome* raw) {
@@ -1546,6 +1591,7 @@ void finish_market_install(nm::InstallOutcome* raw) {
     ++g->batch_done;
     if (r->ok) {
       ++g->batch_ok;
+      g->batch_has_skin |= r->plugin.usable() && r->plugin.has_static_skin;
     } else {
       g->batch_failures.push_back(r->message);
     }
@@ -1571,6 +1617,8 @@ void finish_market_install(nm::InstallOutcome* raw) {
                      L" 个，失败 " + std::to_wstring(fail_cnt) + L" 个。",
                  true);
     }
+    if (g->batch_has_skin)
+      offer_skin_component();
     return;
   }
 
@@ -1582,6 +1630,8 @@ void finish_market_install(nm::InstallOutcome* raw) {
   }
   const std::string keep = (g->mode == ViewMode::kInstalled) ? r->installed_id : "";
   refresh_installed_data(keep);
+  if (r->plugin.usable() && r->plugin.has_static_skin)
+    offer_skin_component();
 }
 
 void run_local_import_worker(const std::wstring& path) {
@@ -1667,6 +1717,8 @@ void finish_local_import(nova_store::ImportOutcome* raw) {
   g->last_plugins_gen = nova::plugins_gen();
   g->plugins = nova_store::scan();
   switch_mode(ViewMode::kInstalled, r->plugin.id);
+  if (r->plugin.usable() && r->plugin.has_static_skin)
+    offer_skin_component();
 }
 
 void choose_local_file() {
@@ -2296,7 +2348,7 @@ void apply_fonts_to_all() {
       g->search_edit, g->update_all_btn, g->refresh_btn, g->source_btn,
       g->import_btn,
       g->list_box, g->desc_lbl, g->btn_primary, g->btn_update, g->btn_open_dir,
-      g->btn_homepage, g->btn_uninstall, g->readme_edit};
+      g->btn_homepage, g->btn_uninstall, g->btn_skin, g->readme_edit};
   for (HWND c : normal_ctrls) {
     if (c)
       SendMessageW(c, WM_SETFONT, (WPARAM)g->font, TRUE);
@@ -2386,6 +2438,9 @@ void build_controls() {
   g->btn_update = create_ctrl(L"BUTTON", L"更新",
                               BS_PUSHBUTTON | WS_TABSTOP, IDC_BTN_UPDATE);
   ShowWindow(g->btn_update, SW_HIDE);
+  g->btn_skin = create_ctrl(L"BUTTON", L"补装皮肤组件",
+                            BS_PUSHBUTTON | WS_TABSTOP, IDC_BTN_SKIN);
+  ShowWindow(g->btn_skin, SW_HIDE);
   g->btn_open_dir = create_ctrl(L"BUTTON", L"打开目录",
                                 BS_PUSHBUTTON | WS_TABSTOP, IDC_BTN_OPEN_DIR);
   g->btn_homepage = create_ctrl(L"BUTTON", L"项目主页",
@@ -2607,6 +2662,10 @@ LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
           if (const nm::MarketEntry* me = find_market_entry(p->id))
             start_market_install(*me);
         }
+      } else if (id == IDC_BTN_SKIN) {
+        const auto* p = selected_installed();
+        if (p && p->usable() && p->has_static_skin)
+          offer_skin_component();
       } else if (id == IDC_BTN_OPEN_DIR) {
         if (const np::Plugin* p = selected_installed()) {
           if (!p->dir.empty()) {

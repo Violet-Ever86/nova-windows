@@ -20,6 +20,8 @@ compile_commands.json
 /output/Win32/*.lib
 /output/*.exe
 /output/rime.dll
+/output/NovaSkinRenderer.dll
+/.verify/
 /output/ggml*.dll
 /output/weasel*.dll
 /output/*.ime

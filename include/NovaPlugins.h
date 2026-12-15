@@ -2302,6 +2302,7 @@ struct Plugin {
   fs::path dir;
   bool builtin = false;
   bool overrides = false;  // 用户插件，id 和某个内置插件相同（盖住了它）
+  bool has_static_skin = false;  // 主题清单列出了 skin.yaml，供插件中心提示选装
   std::vector<std::string>
       problems;  // 不能用的原因。非空时不出现在输入方式、辅助码的选项里
 
@@ -2412,6 +2413,11 @@ inline Plugin make_plugin_from_manifest(
   Plugin p;
   p.id = folder;
   p.type = m.str("type");
+  if (p.type == "theme" && problems.empty()) {
+    const auto items = m.maps.find("files");
+    p.has_static_skin =
+        items != m.maps.end() && items->second.count("skin.yaml");
+  }
   p.name = m.str("name", folder);
   p.version = m.str("version");
   p.author = m.str("author");

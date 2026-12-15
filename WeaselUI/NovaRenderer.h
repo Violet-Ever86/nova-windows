@@ -8,9 +8,14 @@
 #include <nova_ui.h>
 #include <wrl.h>
 
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <vector>
+
+namespace nova_skin {
+struct Layout;
+}
 
 namespace weasel {
 
@@ -27,6 +32,7 @@ class NovaRenderer {
     // Nova theme: colors, fonts, font size and shapes. When set, it wins over
     // face / font_size above (font/size is in points, like on the Mac).
     std::shared_ptr<NovaUITheme> theme;
+    std::filesystem::path theme_path;
   };
 
   NovaRenderer();
@@ -52,8 +58,24 @@ class NovaRenderer {
   double width() const { return width_; }
   double height() const { return height_; }
 
+  // The skin extends the window around the unchanged nova-ui layout. Margins
+  // may be clipped to the work area without moving the text or hit targets.
+  bool has_skin() const;
+  const nova_skin::Layout* skin_layout() const;
+  double content_width() const;
+  double content_height() const;
+  double content_left() const { return left_; }
+  double content_top() const { return top_; }
+  void FitMargins(double left,
+                  double top,
+                  double right,
+                  double bottom,
+                  double scale = 0);
+  void DisableSkin();
+
   // Paint at the render target's origin. `scale` = dpi / 96.
-  void Paint(ID2D1RenderTarget* rt, float scale, int hover) const;
+  // False requests a refresh with the original theme and window size.
+  bool Paint(ID2D1RenderTarget* rt, float scale, int hover) const;
 
   // Index into hits, or -1. x / y are logical coordinates.
   int HitTest(double x, double y) const;
@@ -68,8 +90,10 @@ class NovaRenderer {
   struct Impl;
 
  private:
+  void ResetLayout();
   Impl* impl_;
   double width_ = 0, height_ = 0;
+  double left_ = 0, top_ = 0;
 };
 
 }  // namespace weasel

@@ -609,6 +609,7 @@ void WeaselPanel::Refresh() {
                 : DXGI_ERROR_DEVICE_REMOVED;
   if (hr != S_OK) {
     DEBUG << "Device removed detected: " << HRESULTToString(hr);
+    m_nova.DisableSkin();
     DeviceResources::Get().Reset();
     if (m_pD2D->swapChain)  // only reinit window resources if attached
       m_pD2D->InitDirect2D();
@@ -665,7 +666,7 @@ NovaRenderer::Style WeaselPanel::_NovaStyle() const {
               m_style.layout_type == UIStyle::LAYOUT_HORIZONTAL_FULLSCREEN;
   st.show_share = false;
   st.inline_preedit = m_style.inline_preedit;
-  st.theme = nova_theme::current();
+  st.theme = nova_theme::current(&st.theme_path);
   return st;
 }
 
@@ -714,37 +715,35 @@ void WeaselPanel::_RefreshNova() {
   IDWriteFactory* dwrite = m_pD2D->m_pWriteFactory.Get();
   const bool shown =
       m_nova.Build(dwrite, m_ctx, style, m_nova_max_width, m_nova_upward);
+  // Anchor the original content first. Only decorative margins can be
+  // clipped at the work area, even when the tree opens above the caret.
   CSize size(1, 1);
   if (shown) {
-    size.cx = (std::max<int>)(1, (int)std::ceil(m_nova.width() * scale));
-    size.cy = (std::max<int>)(1, (int)std::ceil(m_nova.height() * scale));
+    size.cx =
+        (std::max<int>)(1, (int)std::ceil(m_nova.content_width() * scale));
+    size.cy =
+        (std::max<int>)(1, (int)std::ceil(m_nova.content_height() * scale));
+  }
+  int x = m_nova_left;
+  int y = m_nova_upward ? m_inputPos.top - 2 - size.cy : m_inputPos.bottom - 4;
+  if (y + size.cy > work.bottom)
+    y = work.bottom - size.cy;
+  if (y < work.top)
+    y = work.top;
+  if (m_nova.has_skin()) {
+    m_nova.FitMargins((x - work.left) / scale, (y - work.top) / scale,
+                      (work.right - x - size.cx) / scale,
+                      (work.bottom - y - size.cy) / scale, scale);
+    x -= int(std::round(m_nova.content_left() * scale));
+    y -= int(std::round(m_nova.content_top() * scale));
+    size.cx = int(std::ceil(m_nova.width() * scale));
+    size.cy = int(std::ceil(m_nova.height() * scale));
   }
   if (!_ResizeWindowTo(size))
     return;
-  _NovaReposition();
-  RedrawWindow();
-}
-
-void WeaselPanel::_NovaReposition() {
-  if (!m_hWnd)
-    return;
-  RECT work{0, 0, 1920, 1080};
-  if (HMONITOR mon = MonitorFromRect(&m_inputPos, MONITOR_DEFAULTTONEAREST)) {
-    MONITORINFO info;
-    info.cbSize = sizeof(MONITORINFO);
-    if (GetMonitorInfo(mon, &info))
-      work = info.rcWork;
-  }
-  CRect rcWindow;
-  GetWindowRect(m_hWnd, &rcWindow);
-  int y = m_nova_upward ? m_inputPos.top - 2 - rcWindow.Height()
-                        : m_inputPos.bottom - 4;
-  if (y + rcWindow.Height() > work.bottom)
-    y = work.bottom - rcWindow.Height();
-  if (y < work.top)
-    y = work.top;
-  SetWindowPos(m_hWnd, HWND_TOPMOST, m_nova_left, y, 0, 0,
+  SetWindowPos(m_hWnd, HWND_TOPMOST, x, y, 0, 0,
                SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOREDRAW);
+  RedrawWindow();
 }
 
 void WeaselPanel::_NovaPerform(int hit_index) {
@@ -892,6 +891,7 @@ void WeaselPanel::_UpdateOffsetY(CRect& arc, CRect& prc) {
 
 bool WeaselPanel::_EnterGdiFallback() {
   m_gdi_fallback = true;
+  m_nova.Reset();
   m_nova_active = false;
   m_nova_anchored = false;
   nova_diag::LogIfChanged(
@@ -977,10 +977,10 @@ void WeaselPanel::_RefreshGdiFallback() {
   if (!m_hWnd || IsLoaderLockHeld())
     return;
   const std::wstring preedit = BuildGdiPreeditLine(m_ctx, m_style);
-  const size_t cand_count =
-      hide_candidates
-          ? 0
-          : (std::min<size_t>)(m_ctx.cinfo.candies.size(), MAX_CANDIDATES_COUNT);
+  const size_t cand_count = hide_candidates
+                                ? 0
+                                : (std::min<size_t>)(m_ctx.cinfo.candies.size(),
+                                                     MAX_CANDIDATES_COUNT);
   if (preedit.empty() && cand_count == 0) {
     m_gdi_cand_rects.clear();
     ::SetWindowPos(m_hWnd, nullptr, 0, 0, 1, 1,
@@ -1044,7 +1044,8 @@ void WeaselPanel::_RefreshGdiFallback() {
       work = mi.rcWork;
   }
   const int max_w = (std::max<int>)(px(240), (work.right - work.left) - px(16));
-  const int win_w = (std::min<int>)(max_w, (std::max<int>)(px(64), content_w + pad_x * 2));
+  const int win_w =
+      (std::min<int>)(max_w, (std::max<int>)(px(64), content_w + pad_x * 2));
   const int win_h = (std::max<int>)(px(28), content_h);
 
   int x = m_inputPos.left;
@@ -1107,17 +1108,17 @@ void WeaselPanel::_PaintGdiFallback() {
   if (!preedit.empty()) {
     RECT pr = {pad_x, y, w - pad_x, y + line_h};
     ::SetTextColor(mem, RGB(0x0F, 0x17, 0x2A));
-    ::DrawTextW(mem, preedit.c_str(), static_cast<int>(preedit.size()), &pr,
-                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX |
-                    DT_END_ELLIPSIS);
+    ::DrawTextW(
+        mem, preedit.c_str(), static_cast<int>(preedit.size()), &pr,
+        DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
     y += line_h + row_gap;
   }
 
   m_gdi_cand_rects.clear();
-  const size_t cand_count =
-      hide_candidates
-          ? 0
-          : (std::min<size_t>)(m_ctx.cinfo.candies.size(), MAX_CANDIDATES_COUNT);
+  const size_t cand_count = hide_candidates
+                                ? 0
+                                : (std::min<size_t>)(m_ctx.cinfo.candies.size(),
+                                                     MAX_CANDIDATES_COUNT);
   int x = pad_x;
   for (size_t i = 0; i < cand_count && x < w - pad_x; ++i) {
     const std::wstring item = FormatGdiCandidate(m_ctx.cinfo, i);
@@ -1135,9 +1136,9 @@ void WeaselPanel::_PaintGdiFallback() {
       ::SetTextColor(mem, RGB(0x0F, 0x17, 0x2A));
     }
     RECT tr = {ir.left + item_pad_x, ir.top, ir.right - item_pad_x, ir.bottom};
-    ::DrawTextW(mem, item.c_str(), static_cast<int>(item.size()), &tr,
-                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX |
-                    DT_END_ELLIPSIS);
+    ::DrawTextW(
+        mem, item.c_str(), static_cast<int>(item.size()), &tr,
+        DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
     x = ir.right + item_gap;
   }
 
@@ -1164,20 +1165,32 @@ void WeaselPanel::DoPaint() {
     if (!m_pD2D->IsReady())
       return;
   }
+  auto disable_skin = [this] {
+    if (!m_nova.has_skin())
+      return;
+    // Release the component's target bitmaps before device recovery and
+    // remove decorative margins during the next refresh.
+    m_nova.DisableSkin();
+    if (!m_refreshPending)
+      m_refreshPending = !!PostMessage(m_hWnd, WM_WEASEL_REFRESH, 0, 0);
+  };
   auto hr = m_pD2D->direct3dDevice
                 ? m_pD2D->direct3dDevice->GetDeviceRemovedReason()
                 : DXGI_ERROR_DEVICE_REMOVED;
   if (FAILED(hr)) {
     DEBUG << HRESULTToString(hr);
+    disable_skin();
     DeviceResources::Get().Reset();
     m_pD2D->InitDirect2D();
     if (!m_pD2D->IsReady())
       return;
   }
+  bool skin_ok = true;
   m_pD2D->dc->BeginDraw();
   m_pD2D->dc->Clear(D2D1::ColorF({0.0f, 0.0f, 0.0f, 0.0f}));
   if (m_nova_active) {
-    m_nova.Paint(m_pD2D->dc.Get(), m_pD2D->m_dpiScaleLayout, m_nova_hover);
+    skin_ok =
+        m_nova.Paint(m_pD2D->dc.Get(), m_pD2D->m_dpiScaleLayout, m_nova_hover);
   } else if (!hide_candidates) {
     const bool should_draw_background =
         ((!m_ctx.empty() && !m_style.inline_preedit) ||
@@ -1232,6 +1245,8 @@ void WeaselPanel::DoPaint() {
   }
 
   auto hrEnd = m_pD2D->dc->EndDraw();
+  if (!skin_ok || FAILED(hrEnd))
+    disable_skin();
   if (FAILED(hrEnd)) {
     DEBUG << "EndDraw failed: " << HRESULTToString(hrEnd);
     DeviceResources::Get().Reset();
@@ -1248,6 +1263,7 @@ void WeaselPanel::DoPaint() {
   HRESULT hrPresent = m_pD2D->swapChain->Present(0, 0);
   if (FAILED(hrPresent)) {
     DEBUG << "Present failed: " << HRESULTToString(hrPresent);
+    disable_skin();
     DeviceResources::Get().Reset();
     m_pD2D->InitDirect2D();
     if (m_pD2D->IsReady() && m_paintRecoveryCount < 1) {
@@ -2009,6 +2025,19 @@ LRESULT WeaselPanel::MsgHandler(HWND hwnd,
                                 WPARAM wParam,
                                 LPARAM lParam) {
   switch (uMsg) {
+    case WM_NCHITTEST:
+      if (m_nova_active && m_nova.has_skin() && m_pD2D) {
+        POINT pt{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+        const double scale = m_pD2D->m_dpiScaleLayout;
+        if (scale > 0 && ScreenToClient(hwnd, &pt)) {
+          const double x = pt.x / scale - m_nova.content_left();
+          const double y = pt.y / scale - m_nova.content_top();
+          if (x < 0 || y < 0 || x >= m_nova.content_width() ||
+              y >= m_nova.content_height())
+            return HTTRANSPARENT;
+        }
+      }
+      break;
     case WM_WEASEL_REFRESH:
       m_refreshPending = false;
       Refresh();

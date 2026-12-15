@@ -41,6 +41,9 @@
 #ifndef RRF_SUBKEY_WOW6464KEY
 #define RRF_SUBKEY_WOW6464KEY 0x00010000
 #endif
+#ifndef RRF_SUBKEY_WOW6432KEY
+#define RRF_SUBKEY_WOW6432KEY 0x00020000
+#endif
 
 namespace nova_theme {
 
@@ -221,15 +224,28 @@ inline std::wstring current_id() {
   return system_dark() ? dark_id() : light_id();
 }
 
-inline fs::path shared_dir() {
-  // 32 位应用里的 weasel.dll 也要读 64 位注册表视图里的 WeaselRoot。
+inline fs::path install_root() {
+  // Win32 WeaselSetup 写入 32 位视图。两种位数的宿主都要能读到它，
+  // 也兼容只写入 64 位视图的安装。
   std::wstring root =
-      reg_string(HKEY_LOCAL_MACHINE, L"WeaselRoot", RRF_SUBKEY_WOW6464KEY);
+      reg_string(HKEY_LOCAL_MACHINE, L"WeaselRoot", RRF_SUBKEY_WOW6432KEY);
+  if (root.empty())
+    root = reg_string(HKEY_LOCAL_MACHINE, L"WeaselRoot", RRF_SUBKEY_WOW6464KEY);
   if (root.empty())
     root = reg_string(HKEY_LOCAL_MACHINE, L"WeaselRoot");
-  if (root.empty())
-    return fs::path();
-  return fs::path(root) / L"data" / L"nova_themes";
+  return fs::path(root);
+}
+
+inline fs::path renderer_path() {
+  const auto root = install_root();
+  if (!root.is_absolute() || root.root_name().native().size() != 2)
+    return {};
+  return root / L"NovaSkinRenderer.dll";
+}
+
+inline fs::path shared_dir() {
+  const auto root = install_root();
+  return root.empty() ? fs::path() : root / L"data" / L"nova_themes";
 }
 
 inline fs::path user_dir() {
@@ -355,27 +371,71 @@ inline ThemePtr load(const std::wstring& id) {
 
 // 面板用：当前主题。最多每秒重新看一次注册表和文件修改时间，
 // 这样换主题、改主题文件、系统换深浅色都不用重启应用。
-inline ThemePtr current() {
+struct ThemeStamp {
+  fs::file_time_type theme{}, manifest{}, skin{}, component{};
+  DWORD plugins_gen = 0;
+  bool operator==(const ThemeStamp& other) const {
+    return theme == other.theme && manifest == other.manifest &&
+           skin == other.skin && component == other.component &&
+           plugins_gen == other.plugins_gen;
+  }
+};
+
+// Only poll plugin metadata at the existing one-second cadence. An updated
+// manifest or newly installed component must invalidate a same-path theme.
+inline ThemeStamp theme_stamp(const fs::path& path) {
+  auto modified = [](const fs::path& file) {
+    std::error_code ec;
+    const auto time = fs::last_write_time(file, ec);
+    return ec ? fs::file_time_type{} : time;
+  };
+  ThemeStamp stamp;
+  if (path.empty())
+    return stamp;
+  stamp.theme = modified(path);
+  if (path.filename() == L"theme.yaml") {
+    const auto folder = path.parent_path();
+    stamp.manifest = modified(folder / L"manifest.yaml");
+    stamp.skin = modified(folder / L"skin.yaml");
+    if (stamp.skin != fs::file_time_type{}) {
+      // An in-place package update can preserve every ZIP timestamp. Use
+      // the plugin store's generation without pulling in the settings UI.
+      DWORD size = sizeof(stamp.plugins_gen);
+      RegGetValueW(HKEY_CURRENT_USER, kRegKey, L"NovaPluginsGen",
+                   RRF_RT_REG_DWORD | RRF_ZEROONFAILURE, nullptr,
+                   &stamp.plugins_gen, &size);
+      const auto dll = renderer_path();
+      if (!dll.empty())
+        stamp.component = modified(dll);
+    }
+  }
+  return stamp;
+}
+
+inline ThemePtr current(fs::path* resolved = nullptr) {
   static std::mutex mutex;
   static ThemePtr cached;
   static fs::path cached_path;
-  static fs::file_time_type cached_time;
+  static ThemeStamp cached_stamp;
+  static bool loaded = false;
   static ULONGLONG checked = 0;
   std::lock_guard<std::mutex> lock(mutex);
   const ULONGLONG now = GetTickCount64();
-  if (cached && now - checked < 1000)
-    return cached;
-  checked = now;
-  fs::path p = current_path();
-  std::error_code ec;
-  fs::file_time_type t{};
-  if (!p.empty())
-    t = fs::last_write_time(p, ec);
-  if (cached && p == cached_path && t == cached_time)
-    return cached;
-  cached = wrap(p.empty() ? nullptr : nova_ui_theme_load(utf8(p).c_str()));
-  cached_path = p;
-  cached_time = t;
+  if (!cached || now - checked >= 1000) {
+    checked = now;
+    fs::path p = current_path();
+    const auto stamp = theme_stamp(p);
+    if (!cached || p != cached_path || !(stamp == cached_stamp)) {
+      auto* theme = p.empty() ? nullptr : nova_ui_theme_load(utf8(p).c_str());
+      cached = wrap(theme);
+      const char* problems = theme ? nova_ui_theme_problems(theme) : nullptr;
+      loaded = problems && !*problems;
+      cached_path = std::move(p);
+      cached_stamp = stamp;
+    }
+  }
+  if (resolved)
+    *resolved = loaded ? cached_path : fs::path();
   return cached;
 }
 
