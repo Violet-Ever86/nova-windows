@@ -31,7 +31,7 @@ if ! [[ "$VERSION" =~ ^[0-9]+(\.[0-9]+)*(-(alpha|beta|rc)\.[0-9]+)?$ ]]; then
   echo "NOVA_VERSION 要写成 1.0.6.3 或 1.0.6.3-beta.2：$VERSION" >&2; exit 1
 fi
 CORE_VERSION="${VERSION%%-*}"
-HOST="${NOVA_WIN_HOST:-192.168.1.4}"
+HOST="${NOVA_WIN_HOST:-192.168.1.240}"
 WUSER="${NOVA_WIN_USER:-oliver}"
 MACOS="${NOVA_MACOS_DIR:-../nova-macos}"
 
