@@ -27,8 +27,6 @@ echo [build] == rime.dll
 if not exist "%LR%\plugins\nova-lm" mkdir "%LR%\plugins\nova-lm"
 copy /y "%M%\nova-lm\nova_lm.cc" "%LR%\plugins\nova-lm\" >nul || goto fail
 copy /y "%M%\nova-lm\tree_lm.h" "%LR%\plugins\nova-lm\" >nul || goto fail
-copy /y "%M%\nova-lm\tree_lm_iface.h" "%LR%\plugins\nova-lm\" >nul || goto fail
-copy /y "%M%\nova-lm\beam_policy.h" "%LR%\plugins\nova-lm\" >nul || goto fail
 copy /y "%M%\nova-lm\mixed_tokenizer.h" "%LR%\plugins\nova-lm\" >nul || goto fail
 copy /y "%M%\nova-lm\nova_context_helpers.h" "%LR%\plugins\nova-lm\" >nul || goto fail
 copy /y "%M%\nova-lm\build-win.cmake" "%LR%\plugins\nova-lm\CMakeLists.txt" >nul || goto fail
