@@ -813,6 +813,14 @@ void RimeWithWeaselHandler::_ReadClientInfo(WeaselSessionId ipc_id,
   // set app specific options
   if (!app_name.empty()) {
     rime_api->set_property(session_id, "client_app", app_name.c_str());
+    // Nova: per-app learning (nova_learned_apps.txt, nova_lm/personal_memory_apps.tsv) keys on nova_lm_app,
+    // the exe name here (the macOS frontend sends the bundle ID). Password managers learn nothing (nova_learn_off).
+    rime_api->set_property(session_id, "nova_lm_app", app_name.c_str());
+    static const char* kLearnBlocked[] = {"1password.exe", "bitwarden.exe", "keepassxc.exe", "keepass.exe"};
+    bool learn_off = false;
+    for (const char* blocked : kLearnBlocked)
+      if (app_name == blocked) learn_off = true;
+    rime_api->set_property(session_id, "nova_learn_off", learn_off ? "1" : "");
 
     auto it = m_app_options.find(app_name);
     if (it != m_app_options.end()) {
