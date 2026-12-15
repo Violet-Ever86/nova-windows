@@ -643,8 +643,10 @@ void build_fields() {
     r.field = f;
     r.key = f.key;
     const int id = IDC_FIELD + i * 2;
-    m.make(L"STATIC", nova_theme::wide(f.label).c_str(), SS_LEFT, x, y + 3,
-           label_w, 20);
+    const auto label = r.key == "font/face" ? L"中文字体"
+                       : r.key == "font/mono" ? L"英文字体"
+                                              : nova_theme::wide(f.label);
+    m.make(L"STATIC", label.c_str(), SS_LEFT, x, y + 3, label_w, 20);
     switch (f.kind) {
       case NOVA_THEME_NUMBER: {
         r.control =
@@ -685,7 +687,10 @@ void build_fields() {
       }
     }
     y += 30;
-    const std::wstring note = nova_theme::wide(f.note);
+    const std::wstring note =
+        r.key == "font/mono" ? L"英文、拼音与序号。留空沿用默认字体。"
+        : r.key == "font/face" ? L"中文与正文中的其他文字。留空使用系统字体。"
+                               : nova_theme::wide(f.note);
     if (!note.empty()) {
       const int h = text_height(e.fonts, note, control_w);
       HWND n = m.make(L"STATIC", note.c_str(), SS_LEFT | SS_NOPREFIX, control_x,
@@ -1450,7 +1455,7 @@ void BuildPage(HWND parent,
   HWND about =
       keep(m.make(L"STATIC",
                   L"选择主题只会更新预览。点击「应用」后，候选窗才会切换。\r\n"
-                  L"编辑生效中的主题会另存副本。插件主题可复制后编辑，复制和导出仅保留基础样式。",
+                  L"点「编辑…」可选中英文字体。插件请在工坊修改，复制和导出仅保留基础样式。",
                   SS_LEFT, x, y, w, 48));
   if (hints)
     hints->push_back(about);

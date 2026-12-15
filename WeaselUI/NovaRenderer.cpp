@@ -340,6 +340,27 @@ struct NovaRenderer::Impl {
       return tl;
     dwrite->CreateTextLayout(text.c_str(), (UINT32)text.size(), fmt, 100000.0f,
                              100000.0f, &tl);
+    // Preedit and mixed candidates both use BODY. Apply the same family
+    // ranges for measurement and painting so hit regions follow the glyphs.
+    if (tl && role == NOVA_FONT_BODY && !mono.empty() && mono != face) {
+      auto latin = [](wchar_t c) {
+        return (c >= L'A' && c <= L'Z') || (c >= L'a' && c <= L'z') ||
+               (c >= L'0' && c <= L'9') || (c >= 0xc0 && c <= 0x24f &&
+                                             c != 0xd7 && c != 0xf7) ||
+               (c >= 0x1e00 && c <= 0x1eff);
+      };
+      for (UINT32 i = 0; i < text.size();) {
+        if (!latin(text[i])) {
+          ++i;
+          continue;
+        }
+        const UINT32 start = i++;
+        while (i < text.size() &&
+               (latin(text[i]) || (text[i] >= 0x300 && text[i] <= 0x36f)))
+          ++i;
+        tl->SetFontFamilyName(mono.c_str(), {start, i - start});
+      }
+    }
     return tl;
   }
 };
