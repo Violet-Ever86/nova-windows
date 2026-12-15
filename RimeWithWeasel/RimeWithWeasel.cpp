@@ -902,6 +902,8 @@ void RimeWithWeaselHandler::_ApplyNovaOptions(RimeSessionId session_id) {
                          m_nova_keymap_dirs.c_str());
   rime_api->set_property(session_id, "nova_algebra_dirs",
                          m_nova_algebra_dirs.c_str());
+  rime_api->set_property(session_id, "nova_fuzzy",
+                         nova::fuzzy_property().c_str());
   rime_api->set_property(session_id, "nova_punct_dirs",
                          m_nova_punct_dirs.c_str());
   rime_api->set_property(session_id, "nova_lm_model", m_nova_lm_model.c_str());
@@ -986,6 +988,10 @@ void RimeWithWeaselHandler::_NovaResolveLayout() {
   std::map<std::string, bool> enabled_map;
   for (const auto& kv : nova::plugin_choices())
     enabled_map[wtou8(kv.first)] = kv.second;
+  // 模糊音改成内置开关以后做一次：开着的 algebra 插件（市场的 fuzzy-mandarin
+  // 这些）每条规则都是内置的某一对时，打开这几对、关掉插件（和 Mac 版
+  // NovaOptions.migrateFuzzyPlugins 一样）。
+  const bool migrate_fuzzy = !nova::reg_dword(L"NovaFuzzyMigrated", 0);
   for (const auto& p : nova_plugins::scan(builtin, user, &enabled_map)) {
     if (!p.usable() ||
         !nova_plugins::is_enabled(enabled_map, p.id, p.builtin, p.type))
@@ -1007,6 +1013,16 @@ void RimeWithWeaselHandler::_NovaResolveLayout() {
         m_nova_keymap_dirs += '\n';
       m_nova_keymap_dirs += NovaLuaPath(p.dir);
     } else if (p.type == "algebra") {
+      std::string rules;
+      std::vector<std::string> pairs;
+      if (migrate_fuzzy &&
+          nova_plugins::read_file(p.dir / L"rules.tsv", &rules) &&
+          nova::builtin_fuzzy_pairs(rules, &pairs)) {
+        for (const auto& id : pairs)
+          nova::set_fuzzy_pair(id.c_str(), true);
+        nova::set_plugin_enabled(u8tow(p.id), false);
+        continue;
+      }
       if (!m_nova_algebra_dirs.empty())
         m_nova_algebra_dirs += '\n';
       m_nova_algebra_dirs += NovaLuaPath(p.dir);
@@ -1037,6 +1053,8 @@ void RimeWithWeaselHandler::_NovaResolveLayout() {
     }
   }
 
+  if (migrate_fuzzy)
+    nova::set_reg_dword(L"NovaFuzzyMigrated", 1);
   if (stored == L"zrm" || stored == L"quanpin")
     return;
   // 选着的插件没了、文件坏了：用自然码（和 Mac 版 NovaOptions.layout 一样）。

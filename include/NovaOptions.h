@@ -13,6 +13,7 @@
 // 这个头文件也给 WeaselTSF（输入法
 // DLL，在别的程序里跑）用，只读写注册表，不扫插件文件夹。
 #include <windows.h>
+#include <cstdlib>
 #include <cstring>
 #include <iterator>
 #include <string>
@@ -241,6 +242,107 @@ inline void migrate_plugins() {
     }
     set_reg_dword(L"NovaPluginsSwitchesMigrated", 1);
   }
+}
+
+// MARK: 内置模糊音（和 Mac 版 NovaOptions.fuzzyPairs 同名同序）
+// 11 对，各自一个开关，注册表 NovaFuzzy.<对>（DWORD），默认全关。打开的对用逗号连起来
+// 设给会话属性 nova_fuzzy（lua/nova_quanpin.lua 的 fuzzy_groups），全拼、双拼都生效。
+// 旧的 fuzzy_zcs 这些 Rime 选项照旧固定下发关（见 is_core_toggle）。
+struct FuzzyPair {
+  const char* id;
+  const char* a;
+  const char* b;
+};
+
+inline const FuzzyPair kFuzzyPairs[] = {
+    {"z-zh", "z", "zh"},         {"c-ch", "c", "ch"},
+    {"s-sh", "s", "sh"},         {"an-ang", "an", "ang"},
+    {"en-eng", "en", "eng"},     {"in-ing", "in", "ing"},
+    {"ian-iang", "ian", "iang"}, {"uan-uang", "uan", "uang"},
+    {"n-l", "n", "l"},           {"f-h", "f", "h"},
+    {"r-l", "r", "l"},
+};
+
+inline std::wstring fuzzy_value_name(const char* id) {
+  std::wstring name = L"NovaFuzzy.";
+  for (const char* c = id; *c; ++c)
+    name += (wchar_t)*c;
+  return name;
+}
+
+inline bool fuzzy_pair(const char* id) {
+  return reg_dword(fuzzy_value_name(id).c_str(), 0) != 0;
+}
+
+inline void set_fuzzy_pair(const char* id, bool on) {
+  set_reg_dword(fuzzy_value_name(id).c_str(), on ? 1 : 0);
+}
+
+inline std::string fuzzy_property() {
+  std::string out;
+  for (const auto& p : kFuzzyPairs) {
+    if (!fuzzy_pair(p.id))
+      continue;
+    if (!out.empty())
+      out += ',';
+    out += p.id;
+  }
+  return out;
+}
+
+// 一个 algebra 插件的 rules.tsv 如果每条规则都是内置的某一对（两边不分先后），把这些对写进
+// out 返回 true；有任何一条不是（syllable 规则、不在 11 对里的声母韵母、罚分不是 1）返回 false，
+// 插件照旧按自己的规则生效。和 Mac 版 NovaPluginMigration.builtinFuzzyPairs 一样。
+inline bool builtin_fuzzy_pairs(const std::string& rules,
+                                std::vector<std::string>* out) {
+  out->clear();
+  size_t start = 0;
+  while (start <= rules.size()) {
+    size_t end = rules.find('\n', start);
+    if (end == std::string::npos)
+      end = rules.size();
+    std::string line = rules.substr(start, end - start);
+    start = end + 1;
+    const char* ws = " \t\r";
+    const size_t first = line.find_first_not_of(ws);
+    if (first == std::string::npos)
+      continue;
+    line = line.substr(first, line.find_last_not_of(ws) - first + 1);
+    if (line[0] == '#')
+      continue;
+    std::vector<std::string> parts;
+    size_t from = 0;
+    for (;;) {
+      const size_t tab = line.find('\t', from);
+      parts.push_back(line.substr(from, tab == std::string::npos ? tab : tab - from));
+      if (tab == std::string::npos)
+        break;
+      from = tab + 1;
+    }
+    if ((parts.size() != 3 && parts.size() != 4) ||
+        (parts[0] != "initial" && parts[0] != "final"))
+      return false;
+    // 第 4 列是罚分（没写是 1，内置的每对也是 1）；写了别的罚分算自己写的规则。
+    if (parts.size() == 4 && !parts[3].empty()) {
+      char* end = nullptr;
+      const double cost = strtod(parts[3].c_str(), &end);
+      if (end == parts[3].c_str() || *end != '\0' || cost != 1.0)
+        return false;
+    }
+    const FuzzyPair* hit = nullptr;
+    for (const auto& p : kFuzzyPairs)
+      if ((parts[1] == p.a && parts[2] == p.b) ||
+          (parts[1] == p.b && parts[2] == p.a))
+        hit = &p;
+    if (!hit)
+      return false;
+    bool seen = false;
+    for (const auto& id : *out)
+      seen = seen || id == hit->id;
+    if (!seen)
+      out->push_back(hit->id);
+  }
+  return !out->empty();
 }
 
 // MARK: 前端自己处理的开关（不是 Rime 选项）
