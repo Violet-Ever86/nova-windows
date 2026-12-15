@@ -290,6 +290,36 @@ inline std::string fuzzy_property() {
   return out;
 }
 
+// 迁移时换成内置开关的模糊音插件 id（逗号分隔，存在 NovaFuzzySuperseded）。插件保持开着，
+// 退回 1.0.6.2 时模糊音照旧有；这个版本不再加载它，设置里也不列出。和 Mac 版一样。
+inline bool fuzzy_superseded(const std::string& id) {
+  const std::wstring all = reg_string(L"NovaFuzzySuperseded");
+  std::string list;
+  for (wchar_t c : all)
+    list += (char)c;  // 插件 id 只有 ASCII
+  size_t from = 0;
+  while (from <= list.size()) {
+    size_t comma = list.find(',', from);
+    if (comma == std::string::npos)
+      comma = list.size();
+    if (list.compare(from, comma - from, id) == 0 && comma - from == id.size())
+      return true;
+    from = comma + 1;
+  }
+  return false;
+}
+
+inline void add_fuzzy_superseded(const std::string& id) {
+  if (fuzzy_superseded(id))
+    return;
+  std::wstring all = reg_string(L"NovaFuzzySuperseded");
+  if (!all.empty())
+    all += L',';
+  for (char c : id)
+    all += (wchar_t)(unsigned char)c;
+  set_reg_string(L"NovaFuzzySuperseded", all);
+}
+
 // 一个 algebra 插件的 rules.tsv 如果每条规则都是内置的某一对（两边不分先后），把这些对写进
 // out 返回 true；有任何一条不是（syllable 规则、不在 11 对里的声母韵母、罚分不是 1）返回 false，
 // 插件照旧按自己的规则生效。和 Mac 版 NovaPluginMigration.builtinFuzzyPairs 一样。

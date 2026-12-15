@@ -25,13 +25,19 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 VERSION="${NOVA_VERSION:-1.0.6.2}"
+# 测试版写成 NOVA_VERSION=1.0.6.3-beta.2：安装包文件名、卸载信息里的 DisplayVersion 用完整写法；
+# 程序里的 NOVA_APP_VERSION（插件 min_nova 跟它比，必须是纯数字）和文件版本信息只用数字部分。
+if ! [[ "$VERSION" =~ ^[0-9]+(\.[0-9]+)*(-(alpha|beta|rc)\.[0-9]+)?$ ]]; then
+  echo "NOVA_VERSION 要写成 1.0.6.3 或 1.0.6.3-beta.2：$VERSION" >&2; exit 1
+fi
+CORE_VERSION="${VERSION%%-*}"
 HOST="${NOVA_WIN_HOST:-192.168.1.4}"
 WUSER="${NOVA_WIN_USER:-oliver}"
 MACOS="${NOVA_MACOS_DIR:-../nova-macos}"
 
 SCHEMA_JSON="$MACOS/scripts/plugin_schema.json"
 [ -f "$SCHEMA_JSON" ] || { echo "缺少插件 schema 文件：$SCHEMA_JSON"; exit 1; }
-python3 - "$VERSION" "$SCHEMA_JSON" <<'PY'
+python3 - "$CORE_VERSION" "$SCHEMA_JSON" <<'PY'
 import json, re, sys
 ver, schema_path = sys.argv[1], sys.argv[2]
 with open(schema_path, encoding="utf-8") as f:
@@ -89,7 +95,7 @@ if [ -z "${NOVA_SKIP_BUILD:-}" ]; then
   wput "$MACOS"/nova-lm/nova_lm.cc "$MACOS"/nova-lm/tree_lm.h "$MACOS"/nova-lm/tree_lm_iface.h "$MACOS"/nova-lm/beam_policy.h "$MACOS"/nova-lm/build-win.cmake "$MACOS"/nova-lm/librime-nova.patch "$MACOS"/nova-lm/librime-lua-gc.patch "$MACOS"/nova-lm/mixed_tokenizer.h "$MACOS"/nova-lm/nova_context_helpers.h "$W:C:/nova/nova-macos/nova-lm/"
 
   echo "== 编译（rime.dll、x64、Win32）"
-  out=$(wssh "set \"NOVA_APP_VERSION=${VERSION}\"&& C:\\nova\\nova-windows\\nova\\win-setup\\build.bat")
+  out=$(wssh "set \"NOVA_APP_VERSION=${CORE_VERSION}\"&& C:\\nova\\nova-windows\\nova\\win-setup\\build.bat")
   echo "$out" | grep -E "error|\[build\]" | tail -20
   echo "$out" | grep -q "BUILD_OK" || { echo "编译失败，日志在 Windows 的 C:\\nova\\build-*.log"; exit 1; }
 
@@ -147,7 +153,7 @@ fi
 
 echo "== 在 Windows 测试机打包（makensis.exe）"
 # 版本信息要四段：1.0.5 -> 1.0.5.0，1.0.5.1 不变
-VI_VERSION="$(echo "$VERSION.0.0.0" | cut -d. -f1-4)"
+VI_VERSION="$(echo "$CORE_VERSION.0.0.0" | cut -d. -f1-4)"
 INSTALL_TEST="${NOVA_WIN_INSTALL_TEST:-0}"
 PACK_ENV="set \"NOVA_WIN_INSTALL_TEST=$INSTALL_TEST\""
 for var in NOVA_SIGN NOVA_SIGN_SHA1 NOVA_SIGN_SUBJECT NOVA_SIGN_AUTO NOVA_SIGN_TIMESTAMP_URL NOVA_SIGN_SKIP_VERIFY; do

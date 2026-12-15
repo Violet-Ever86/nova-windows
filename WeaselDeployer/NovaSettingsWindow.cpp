@@ -15,6 +15,7 @@
 #include <windowsx.h>
 #include "resource.h"
 #include <shellapi.h>
+#include <algorithm>
 #include <fstream>
 #include <map>
 #include <memory>
@@ -531,7 +532,11 @@ void rebuild_aux() {
 // 「模糊音」下面的自定义规则插件开关：名字、开没开；没装时一句提示，超过 8
 // 个时提示其余的去插件中心开关。
 void sync_algebra() {
-  const auto list = nova_store::usable(g->plugins, "algebra");
+  auto list = nova_store::usable(g->plugins, "algebra");
+  // 升级时已换成内置开关的模糊音插件不列出（见 nova::fuzzy_superseded）。
+  list.erase(std::remove_if(list.begin(), list.end(),
+                            [](const auto& p) { return nova::fuzzy_superseded(p.id); }),
+             list.end());
   g->algebra_ids.clear();
   g->algebra_more = list.size() > std::size(g->algebra_boxes);
   const size_t shown = g->algebra_more ? 4 : list.size();
@@ -1546,8 +1551,12 @@ void build() {
     }
     return w(np::kNovaVersion);
   };
+  // 测试版的 DisplayVersion 带后缀（1.1.0-beta.2，见 nova/package.sh）。
+  const std::wstring installed_ver = read_installed_version();
   const std::wstring ver =
-      L"版本 " + read_installed_version() + L"（Windows x64）";
+      L"版本 " + installed_ver +
+      (installed_ver.find(L'-') != std::wstring::npos ? L"（测试版，Windows x64）"
+                                                      : L"（Windows x64）");
   mute(label(kAboutPage, ver.c_str(), x, top + 28, wd, 20));
   label(kAboutPage,
         L"整句盲打，一次打对；偶尔打错，按一两个键就能改。\n"

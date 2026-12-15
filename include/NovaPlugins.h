@@ -34,6 +34,7 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
+#include "NovaVersion.h"
 
 namespace nova_plugins {
 
@@ -1019,10 +1020,8 @@ struct Check {
         errors.push_back(u8"appearance 只能是 light 或 dark，现在是 " + av);
     }
     if (const auto* min_nova = m.get("min_nova")) {
-      const auto have = version_tuple(nova_version),
-                 need = version_tuple(*min_nova);
-      if (std::lexicographical_compare(have.begin(), have.end(), need.begin(),
-                                       need.end()))
+      // 规则见 NovaVersion.h（1.1.0-beta.N 早于 1.1.0）；和 Python、Swift 校验器一致。
+      if (::nova_version::compare(nova_version, *min_nova) < 0)
         errors.push_back(u8"要 Nova " + *min_nova + u8" 以上");
     }
     for (const auto& kv : files) {

@@ -24,6 +24,7 @@
 #endif
 
 #include "NovaMarketplace.h"
+#include <NovaVersion.h>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -255,19 +256,9 @@ bool is_valid_sha256_hex(const std::string& s) {
   return true;
 }
 
+// 规则见 NovaVersion.h：1.1.0-beta.N 早于 1.1.0。
 int compare_versions(const std::string& a, const std::string& b) {
-  const auto va = np::version_tuple(a);
-  const auto vb = np::version_tuple(b);
-  const size_t n = std::max(va.size(), vb.size());
-  for (size_t i = 0; i < n; ++i) {
-    const long long xa = i < va.size() ? va[i] : 0;
-    const long long xb = i < vb.size() ? vb[i] : 0;
-    if (xa < xb)
-      return -1;
-    if (xa > xb)
-      return 1;
-  }
-  return 0;
+  return nova_version::compare(a, b);
 }
 
 bool version_less(const std::string& a, const std::string& b) {
@@ -683,6 +674,7 @@ bool parse_registry_json(const std::string& utf8,
     e.min_nova_version = trim_all_ws(item.str("min_nova_version"));
     if (e.min_nova_version.empty())
       e.min_nova_version = trim_all_ws(item.str("min_nova"));
+    e.replaced_in_nova = trim_all_ws(item.str("replaced_in_nova"));
     e.author = item.str("author");
     e.license = item.str("license");
     e.description = item.str("description");
@@ -702,6 +694,10 @@ bool parse_registry_json(const std::string& utf8,
           e.tags.push_back(t.str_val);
       }
     }
+    // 已被本体取代的插件（本机版本 >= 索引的 replaced_in_nova）不列出；已装的不受影响。
+    // np::kNovaVersion 是 NOVA_APP_VERSION，本来就只有数字部分。
+    if (!e.replaced_in_nova.empty() && !version_less(np::kNovaVersion, e.replaced_in_nova))
+      continue;
     out->plugins.push_back(std::move(e));
   }
   return true;

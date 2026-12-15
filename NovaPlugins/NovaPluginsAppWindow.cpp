@@ -986,6 +986,9 @@ BadgeSpec installed_status_badge(const np::Plugin& p) {
     return make_status_badge(g->pal, L"不可用", 4);
   if (has_market_update(p))
     return make_status_badge(g->pal, L"可更新", 3);
+  // 升级时已换成内置模糊音开关的插件：保持开着（退回 1.0.6.2 时继续生效），这个版本不加载。
+  if (p.type == "algebra" && nova::fuzzy_superseded(p.id))
+    return make_status_badge(g->pal, L"已内置", 0);
   if (nova_store::in_use(p, g->plugins, ""))
     return make_status_badge(g->pal, L"使用中", 1);
   if (nova_store::is_enabled(p))
@@ -1097,6 +1100,10 @@ void update_details() {
     const bool in_use = p->usable() && nova_store::in_use(*p, g->plugins, "");
     if (in_use)
       meta += L"\n当前正在使用该方案，如需停用请先在「Nova 星语 设置 → 输入方式」中切换到其他方案。";
+    const bool superseded = p->type == "algebra" && nova::fuzzy_superseded(p->id);
+    if (superseded)
+      meta += L"\n这个版本已内置模糊音，这些规则已换成「Nova 星语 设置 → 选项 → 模糊音」里的开关，在那里开关。"
+              L"插件留着不再起作用，退回旧版本时继续生效；不需要可以删除。";
     g->meta_text = meta;
     SetWindowTextW(g->meta_lbl, g->meta_text.c_str());
 
@@ -1109,6 +1116,9 @@ void update_details() {
       EnableWindow(g->btn_primary, FALSE);
     } else if (in_use) {
       SetWindowTextW(g->btn_primary, L"使用中");
+      EnableWindow(g->btn_primary, FALSE);
+    } else if (superseded) {
+      SetWindowTextW(g->btn_primary, L"已内置");
       EnableWindow(g->btn_primary, FALSE);
     } else if (nova_store::is_enabled(*p)) {
       SetWindowTextW(g->btn_primary, L"停用插件");
@@ -1691,6 +1701,8 @@ void toggle_selected_installed() {
   if (!sel || !sel->usable() || g->busy_task)
     return;
   const np::Plugin p = *sel;
+  if (p.type == "algebra" && nova::fuzzy_superseded(p.id))
+    return;
   if (nova_store::in_use(p, g->plugins, "")) {
     set_status(L"「" + w(p.name) + L"」当前正在使用，请先在设置页切换其他方案后再停用。", true);
     return;

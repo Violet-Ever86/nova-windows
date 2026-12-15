@@ -997,7 +997,8 @@ void RimeWithWeaselHandler::_NovaResolveLayout() {
   for (const auto& kv : nova::plugin_choices())
     enabled_map[wtou8(kv.first)] = kv.second;
   // 模糊音改成内置开关以后做一次：开着的 algebra 插件（市场的 fuzzy-mandarin
-  // 这些）每条规则都是内置的某一对时，打开这几对、关掉插件（和 Mac 版
+  // 这些）每条规则都是内置的某一对时，打开这几对，把插件记为已被内置取代
+  // （插件保持开着，退回 1.0.6.2 时模糊音不丢；和 Mac 版
   // NovaOptions.migrateFuzzyPlugins 一样）。
   const bool migrate_fuzzy = !nova::reg_dword(L"NovaFuzzyMigrated", 0);
   for (const auto& p : nova_plugins::scan(builtin, user, &enabled_map)) {
@@ -1021,6 +1022,8 @@ void RimeWithWeaselHandler::_NovaResolveLayout() {
         m_nova_keymap_dirs += '\n';
       m_nova_keymap_dirs += NovaLuaPath(p.dir);
     } else if (p.type == "algebra") {
+      if (nova::fuzzy_superseded(p.id))
+        continue;
       std::string rules;
       std::vector<std::string> pairs;
       if (migrate_fuzzy &&
@@ -1028,7 +1031,7 @@ void RimeWithWeaselHandler::_NovaResolveLayout() {
           nova::builtin_fuzzy_pairs(rules, &pairs)) {
         for (const auto& id : pairs)
           nova::set_fuzzy_pair(id.c_str(), true);
-        nova::set_plugin_enabled(u8tow(p.id), false);
+        nova::add_fuzzy_superseded(p.id);
         continue;
       }
       if (!m_nova_algebra_dirs.empty())
