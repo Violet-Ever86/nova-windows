@@ -33,6 +33,9 @@ class NovaRenderer {
     // face / font_size above (font/size is in points, like on the Mac).
     std::shared_ptr<NovaUITheme> theme;
     std::filesystem::path theme_path;
+    // Live panels prepare images off-thread. Windowless callers are
+    // synchronous.
+    HWND skin_window = nullptr;
   };
 
   NovaRenderer();
@@ -72,6 +75,9 @@ class NovaRenderer {
                   double bottom,
                   double scale = 0);
   void DisableSkin();
+  // Wake-up only. The next layout consumes this view's own result, if ready.
+  static constexpr UINT kSkinReady = WM_APP + 3;
+  bool SkinReady() const;
 
   // Paint at the render target's origin. `scale` = dpi / 96.
   // False requests a refresh with the original theme and window size.

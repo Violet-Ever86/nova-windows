@@ -109,6 +109,11 @@ int wmain(int argc, wchar_t** argv) {
     tick += 1000;
     Check(nova_theme::current(&resolved) != partial && resolved == selected,
           "restored theme");
+    fs::remove(folder / L"skin.yaml");
+    tick += 1000;
+    const auto base = nova_theme::current(&resolved);
+    Check(base && !*nova_ui_theme_problems(base.get()) && resolved.empty(),
+          "base theme does not request image work");
     std::cout << "Theme cache tests passed\n";
   } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';

@@ -412,7 +412,9 @@ inline ThemeStamp theme_stamp(const fs::path& path) {
   return stamp;
 }
 
-inline ThemePtr current(fs::path* resolved = nullptr) {
+// Only publish a path for image preparation when this revision has both a
+// valid base theme and a skin description. Plain themes never queue workers.
+inline ThemePtr current(fs::path* skin_theme_path = nullptr) {
   static std::mutex mutex;
   static ThemePtr cached;
   static fs::path cached_path;
@@ -434,8 +436,10 @@ inline ThemePtr current(fs::path* resolved = nullptr) {
       cached_stamp = stamp;
     }
   }
-  if (resolved)
-    *resolved = loaded ? cached_path : fs::path();
+  if (skin_theme_path)
+    *skin_theme_path = loaded && cached_stamp.skin != fs::file_time_type{}
+                           ? cached_path
+                           : fs::path();
   return cached;
 }
 

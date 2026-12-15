@@ -103,6 +103,193 @@ void compare(NovaRenderer& plain, NovaRenderer& image) {
     REQUIRE(image.width() == plain.width() && image.height() == plain.height());
 }
 
+void test_async(Graphics& g,
+                const fs::path& dll,
+                NovaRenderer::Style base,
+                NovaRenderer::Style full,
+                const NovaUIContent& list) {
+  using nova_theme::kTimeout;
+  using nova_theme::lookups;
+  using nova_theme::Request;
+  using nova_theme::submissions;
+  const auto build = [&](NovaRenderer& host, const NovaRenderer::Style& s) {
+    REQUIRE(host.BuildContent(g.dw.Get(), &list, s, 600, false));
+  };
+  NovaRenderer plain;
+  build(plain, base);
+  const auto fallback = g.draw(plain, 1.f);
+  std::vector<BYTE> skinned;
+  {
+    NovaRenderer image;
+    build(image, full);
+    REQUIRE(image.has_skin());
+    skinned = g.draw(image, 1.f);
+  }
+  const auto window = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0,
+                                      HWND_MESSAGE, nullptr, nullptr, nullptr);
+  REQUIRE(window);
+  base.skin_window = full.skin_window = window;
+  const auto message = [&](bool expected) {
+    MSG msg{};
+    const auto id = NovaRenderer::kSkinReady;
+    if (expected) {
+      REQUIRE(PeekMessageW(&msg, window, id, id, PM_REMOVE));
+      REQUIRE(msg.message == id && msg.wParam == 0 && msg.lParam == 0);
+    }
+    REQUIRE(!PeekMessageW(&msg, window, id, id, PM_REMOVE));
+  };
+  const auto start = [&](NovaRenderer& host, const NovaRenderer::Style& s,
+                         const fs::path& file) {
+    const unsigned attempts = lookups, jobs = submissions;
+    auto request = std::make_shared<Request>(file);
+    REQUIRE(request->entered && request->proceed && request->finished);
+    nova_theme::next = request;
+    build(host, s);
+    REQUIRE(submissions == jobs + 1);
+    REQUIRE(WaitForSingleObject(request->entered, kTimeout) == WAIT_OBJECT_0);
+    REQUIRE(lookups == attempts + 1 && !request->timed_out);
+    REQUIRE(!host.SkinReady() && !host.has_skin());
+    return request;
+  };
+  const auto resume = [](const std::shared_ptr<Request>& request) {
+    REQUIRE(SetEvent(request->proceed));
+    REQUIRE(WaitForSingleObject(request->finished, kTimeout) == WAIT_OBJECT_0);
+    REQUIRE(!request->timed_out);
+  };
+  const auto finish = [&](const std::shared_ptr<Request>& request, bool ready) {
+    resume(request);
+    message(ready);
+  };
+  {
+    NovaRenderer host;
+    auto request = start(host, full, dll);
+    const unsigned jobs = submissions, attempts = lookups;
+    compare(plain, host);
+    REQUIRE(g.draw(host, 1.f) == fallback);
+    build(host, full);
+    REQUIRE(!host.has_skin() && !host.SkinReady());
+    message(false);
+    finish(request, true);
+    REQUIRE(host.SkinReady() && !host.has_skin());
+    build(host, full);
+    REQUIRE(!host.SkinReady() && host.has_skin());
+    compare(plain, host);
+    REQUIRE(g.draw(host, 1.f) == skinned);
+    build(host, full);
+    REQUIRE(host.has_skin() && submissions == jobs && lookups == attempts);
+  }
+  {
+    // With no test request staged, Submit returns FALSE without dispatching.
+    NovaRenderer host;
+    const unsigned jobs = submissions, attempts = lookups;
+    nova_theme::next.reset();
+    build(host, full);
+    build(host, full);
+    REQUIRE(submissions == jobs + 1 && lookups == attempts);
+    REQUIRE(!host.has_skin() && !host.SkinReady());
+    REQUIRE(g.draw(host, 1.f) == fallback);
+    message(false);
+  }
+  for (auto file : {fs::current_path() / L"missing" / L"missing.dll",
+                    fs::current_path() / L"Incompatible.dll"}) {
+    NovaRenderer host;
+    auto request = start(host, full, file);
+    const unsigned jobs = submissions, attempts = lookups;
+    finish(request, false);
+    REQUIRE(!host.SkinReady());
+    build(host, full);
+    build(host, full);
+    REQUIRE(!host.has_skin() && submissions == jobs && lookups == attempts);
+    REQUIRE(g.draw(host, 1.f) == fallback);
+  }
+  {
+    NovaRenderer host;
+    auto obsolete = start(host, full, dll);
+    const unsigned attempts = lookups;
+    auto regular = std::make_shared<Request>(dll);
+    nova_theme::next = regular;
+    build(host, base);
+    finish(regular, false);
+    REQUIRE(lookups == attempts);
+    finish(obsolete, false);
+    REQUIRE(!host.SkinReady() && !host.has_skin());
+    REQUIRE(g.draw(host, 1.f) == fallback);
+  }
+  {
+    NovaRenderer host;
+    auto obsolete = start(host, full, dll);
+    host.Reset();
+    finish(obsolete, false);
+    REQUIRE(!host.SkinReady() && !host.has_skin());
+  }
+  // A fresh metadata object at the same path replaces the previous job.
+  auto updated = style(full.theme_path.parent_path());
+  updated.skin_window = window;
+  enum class Order { PostedBeforeSwitch, ObsoleteFirst, CurrentFirst };
+  for (auto order :
+       {Order::PostedBeforeSwitch, Order::ObsoleteFirst, Order::CurrentFirst}) {
+    NovaRenderer host;
+    auto obsolete = start(host, full, dll);
+    if (order == Order::PostedBeforeSwitch) {
+      // Leave the notification queued until the new theme is active.
+      resume(obsolete);
+      REQUIRE(host.SkinReady());
+    }
+    auto current = start(host, updated, dll);
+    if (order == Order::PostedBeforeSwitch)
+      message(true);
+    if (order == Order::ObsoleteFirst)
+      finish(obsolete, false);
+    REQUIRE(!host.SkinReady() && !host.has_skin());
+    build(host, updated);
+    REQUIRE(g.draw(host, 1.f) == fallback);
+    finish(current, true);
+    REQUIRE(host.SkinReady());
+    build(host, updated);
+    if (order == Order::CurrentFirst)
+      finish(obsolete, false);
+    REQUIRE(!host.SkinReady() && host.has_skin());
+    REQUIRE(g.draw(host, 1.f) == skinned);
+  }
+  {
+    // Two callbacks are blocked. Only the latest queued revision should run
+    // when the first callback becomes available, with no further submission.
+    auto third = style(full.theme_path.parent_path());
+    auto latest = style(full.theme_path.parent_path());
+    third.skin_window = latest.skin_window = window;
+    NovaRenderer host;
+    const unsigned jobs = submissions, attempts = lookups;
+    auto first = start(host, full, dll);
+    auto second = start(host, updated, dll);
+    build(host, third);
+    build(host, latest);
+    REQUIRE(submissions == jobs + 2 && lookups == attempts + 2);
+    REQUIRE(!host.SkinReady() && !host.has_skin());
+    REQUIRE(g.draw(host, 1.f) == fallback);
+    message(false);
+    finish(first, true);
+    REQUIRE(WaitForSingleObject(second->finished, 0) == WAIT_TIMEOUT);
+    REQUIRE(submissions == jobs + 2 && lookups == attempts + 3);
+    REQUIRE(host.SkinReady());
+    build(host, latest);
+    finish(second, false);
+    REQUIRE(submissions == jobs + 2 && lookups == attempts + 3);
+    REQUIRE(!host.SkinReady() && host.has_skin());
+    REQUIRE(g.draw(host, 1.f) == skinned);
+  }
+  REQUIRE(!GetModuleHandleW(dll.c_str()));
+  {
+    auto host = std::make_unique<NovaRenderer>();
+    auto obsolete = start(*host, full, dll);
+    host.reset();
+    finish(obsolete, false);
+  }
+  REQUIRE(!GetModuleHandleW(dll.c_str()));
+  REQUIRE(DestroyWindow(window));
+  std::cout << "PASS async fallback, notification, cache, cancellation, "
+               "coalescing and destruction\n";
+}
+
 void run(const fs::path& dll, const fs::path& root, const fs::path& exported) {
   const auto base = style(root / "grid-lamp-base"),
              full = style(root / "grid-lamp-static");
@@ -256,6 +443,7 @@ void run(const fs::path& dll, const fs::path& root, const fs::path& exported) {
         REQUIRE(fs::remove(tmp / name));
     REQUIRE(fs::remove(tmp));
   }
+  test_async(g, dll, base, full, list);
   std::cout << "PASS " << g.draws << " D2D/WIC draws\n";
 }
 

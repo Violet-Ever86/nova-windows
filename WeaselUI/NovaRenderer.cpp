@@ -4,8 +4,10 @@
 #include <NovaTheme.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <map>
+#include <mutex>
 
 using Microsoft::WRL::ComPtr;
 
@@ -175,12 +177,118 @@ SkinPtr OpenSkin(const std::filesystem::path& theme) {
 #endif
 }
 
+// The renderer owns the only persistent reference to this mailbox. Replacing
+// it on a theme revision, reset or teardown invalidates all older work, even
+// when the theme path or HWND is reused. The worker never owns a view.
+struct SkinResult {
+  SkinPtr skin;
+  std::atomic<bool> ready{false};
+};
+
+struct SkinRequest {
+  std::filesystem::path path;
+  HWND window;
+  std::weak_ptr<SkinResult> destination;
+};
+
+// Allow a new selection to overtake one slow decode. Further changes replace
+// the single queued request. Never hold this lock across IO, COM or DLL calls.
+struct SkinQueue {
+  std::mutex mutex;
+  unsigned running = 0;
+  std::unique_ptr<SkinRequest> next;
+};
+
+#if defined(_WIN64)
+struct SkinWork {
+  std::shared_ptr<SkinQueue> queue;
+  std::unique_ptr<SkinRequest> request;
+  HMODULE owner = nullptr;
+};
+
+void PrepareSkin(const SkinRequest& request) {
+  if (request.destination.expired() ||
+      FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED)))
+    return;
+  SkinPtr skin;
+  try {
+    skin = OpenSkin(request.path);
+  } catch (...) {
+    // Optional artwork must not throw through the system callback.
+  }
+  CoUninitialize();
+  if (!skin)
+    return;
+  if (auto result = request.destination.lock()) {
+    result->skin = std::move(skin);
+    result->ready.store(true, std::memory_order_release);
+    PostMessageW(request.window, NovaRenderer::kSkinReady, 0, 0);
+  }
+}
+
+void CALLBACK RunSkinWork(PTP_CALLBACK_INSTANCE instance, void* context) {
+  std::unique_ptr<SkinWork> work(static_cast<SkinWork*>(context));
+  // The TSF DLL may otherwise unload as soon as the panel goes away.
+  FreeLibraryWhenCallbackReturns(instance, work->owner);
+  auto& queue = *work->queue;
+  for (;;) {
+    PrepareSkin(*work->request);
+    std::lock_guard<std::mutex> lock(queue.mutex);
+    if (!queue.next) {
+      --queue.running;
+      return;
+    }
+    work->request = std::move(queue.next);
+  }
+}
+
+std::shared_ptr<SkinResult> QueueSkin(const NovaRenderer::Style& style,
+                                      std::shared_ptr<SkinQueue>& queue) {
+  if (nova_win::IsLoaderLockHeld() || !style.theme_path.is_absolute() ||
+      style.theme_path.filename() != L"theme.yaml")
+    return {};
+  auto result = std::make_shared<SkinResult>();
+  if (!queue)
+    queue = std::make_shared<SkinQueue>();
+  auto work = std::make_unique<SkinWork>();
+  work->queue = queue;
+  work->request = std::make_unique<SkinRequest>();
+  work->request->path = style.theme_path;
+  work->request->window = style.skin_window;
+  work->request->destination = result;
+  {
+    std::lock_guard<std::mutex> lock(queue->mutex);
+    if (queue->running >= 2) {
+      queue->next = std::move(work->request);
+      return result;
+    }
+    ++queue->running;
+  }
+  if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+                         reinterpret_cast<LPCWSTR>(&RunSkinWork),
+                         &work->owner)) {
+    // Transfer ownership before submission. The callback can finish inline
+    // with respect to the submitting thread.
+    auto* context = work.release();
+    if (TrySubmitThreadpoolCallback(RunSkinWork, context, nullptr))
+      return result;
+    work.reset(context);
+    FreeLibrary(work->owner);
+  }
+  std::lock_guard<std::mutex> lock(queue->mutex);
+  --queue->running;
+  return {};
+}
+#endif
+
 }  // namespace
 
 struct NovaRenderer::Impl {
   IDWriteFactory* dwrite = nullptr;
   Style style;
   SkinPtr skin;
+  std::shared_ptr<SkinResult> pending;
+  std::shared_ptr<SkinQueue> queue;
   nova_skin::Layout decoration{};
   NovaUIStyle ui{};
   std::wstring face, mono;
@@ -270,7 +378,13 @@ void NovaRenderer::ResetLayout() {
 void NovaRenderer::DisableSkin() {
   // Keep the theme identity until it changes. A failed component must not
   // cause an endless cycle of load, paint failure and redraw.
+  impl_->pending.reset();
   impl_->skin.reset();
+}
+
+bool NovaRenderer::SkinReady() const {
+  const auto& pending = impl_->pending;
+  return pending && pending->ready.load(std::memory_order_acquire);
 }
 
 bool NovaRenderer::has_skin() const {
@@ -410,10 +524,11 @@ bool NovaRenderer::BuildContent(IDWriteFactory* dwrite,
   }
   d.dwrite = dwrite;
   DrainDeferredSkins();
-  const bool theme_changed =
-      d.style.theme != style.theme || d.style.theme_path != style.theme_path;
+  const bool theme_changed = d.style.theme != style.theme ||
+                             d.style.theme_path != style.theme_path ||
+                             d.style.skin_window != style.skin_window;
   if (theme_changed)
-    d.skin.reset();
+    DisableSkin();
   d.style = style;
   d.ui = ui;
   d.face = face;
@@ -444,8 +559,21 @@ bool NovaRenderer::BuildContent(IDWriteFactory* dwrite,
   left_ = top_ = 0;
   width_ = d.view->width;
   height_ = d.view->height;
-  if (theme_changed && style.theme)
-    d.skin = OpenSkin(style.theme_path);
+#if defined(_WIN64)
+  if (theme_changed && style.theme && !style.theme_path.empty()) {
+    try {
+      if (style.skin_window)
+        d.pending = QueueSkin(style, d.queue);
+      else
+        d.skin = OpenSkin(style.theme_path);
+    } catch (...) {
+      DisableSkin();
+    }
+  } else if (SkinReady()) {
+    d.skin = std::move(d.pending->skin);
+    d.pending.reset();
+  }
+#endif
   if (d.skin) {
     const auto geometry = SkinGeometry(*d.view, d.ui, upward);
     if (d.skin->api->arrange(d.skin->handle, &geometry, &d.decoration)) {

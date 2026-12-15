@@ -33,16 +33,35 @@ constexpr UINT WM_WEASEL_MARSHAL = WM_APP + 2;
 
 class ThreadDpiAwarenessScope {
  public:
-  ThreadDpiAwarenessScope() {
+  static DPI_AWARENESS_CONTEXT Current() {
+    using GetContext = DPI_AWARENESS_CONTEXT(WINAPI*)();
+    static const auto get = reinterpret_cast<GetContext>(GetProcAddress(
+        GetModuleHandleW(L"user32.dll"), "GetThreadDpiAwarenessContext"));
+    return get ? get() : nullptr;
+  }
+
+  static bool UsesPhysicalPixels(DPI_AWARENESS_CONTEXT context) {
+    using GetAwareness = DPI_AWARENESS(WINAPI*)(DPI_AWARENESS_CONTEXT);
+    static const auto get = reinterpret_cast<GetAwareness>(
+        GetProcAddress(GetModuleHandleW(L"user32.dll"),
+                       "GetAwarenessFromDpiAwarenessContext"));
+    return context && get && get(context) == DPI_AWARENESS_PER_MONITOR_AWARE;
+  }
+
+  explicit ThreadDpiAwarenessScope(
+      DPI_AWARENESS_CONTEXT context =
+          DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) {
+    if (!context)
+      return;
     using SetThreadDpiAwarenessContextFunc =
         DPI_AWARENESS_CONTEXT(WINAPI*)(DPI_AWARENESS_CONTEXT);
-    const auto pSetThreadDpiAwarenessContext =
+    static const auto pSetThreadDpiAwarenessContext =
         reinterpret_cast<SetThreadDpiAwarenessContextFunc>(GetProcAddress(
             GetModuleHandleW(L"user32.dll"), "SetThreadDpiAwarenessContext"));
     if (pSetThreadDpiAwarenessContext) {
-      old_context_ = pSetThreadDpiAwarenessContext(
-          DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-      setter_ = pSetThreadDpiAwarenessContext;
+      old_context_ = pSetThreadDpiAwarenessContext(context);
+      if (old_context_)
+        setter_ = pSetThreadDpiAwarenessContext;
     }
   }
 
@@ -326,9 +345,12 @@ void WeaselPanel::ShowWindow(int nCmdShow) {
     ::PostMessage(m_hWnd, WM_WEASEL_MARSHAL, 0, 0);
     return;
   }
-  if (nCmdShow == SW_HIDE && m_idleTimer && m_hWnd) {
-    ::KillTimer(m_hWnd, IDLE_TIMER);
-    m_idleTimer = 0;
+  if (nCmdShow == SW_HIDE) {
+    m_nova_pressed = -1;
+    if (m_idleTimer && m_hWnd) {
+      ::KillTimer(m_hWnd, IDLE_TIMER);
+      m_idleTimer = 0;
+    }
   }
   if (!m_gdi_fallback && m_pD2D && nCmdShow != SW_HIDE) {
     if (!m_pD2D->IsReady()) {
@@ -343,6 +365,9 @@ void WeaselPanel::ShowWindow(int nCmdShow) {
   }
   ::ShowWindow(m_hWnd, nCmdShow);
   if (nCmdShow != SW_HIDE) {
+    // A completed job may have been ignored while this panel was hidden.
+    if (m_nova_active && m_nova.SkinReady())
+      ::PostMessageW(m_hWnd, NovaRenderer::kSkinReady, 0, 0);
     // 诊断：正常情况每个进程只记一行；窗口没显示出来或交换链没建成时会再记。
     nova_diag::LogIfChanged(
         "panel.Show",
@@ -577,6 +602,10 @@ void WeaselPanel::_UpdateHideCandidates() {
 }
 
 void WeaselPanel::Refresh() {
+  _Refresh(false);
+}
+
+void WeaselPanel::_Refresh(bool skin_ready) {
   if (!m_hWnd || IsLoaderLockHeld())
     return;
   if (_NeedsUiMarshal()) {
@@ -621,8 +650,10 @@ void WeaselPanel::Refresh() {
     return;
   }
   if (_NovaWanted()) {
-    _RefreshNova();
-    _UpdateIdleTimer();
+    _RefreshNova(skin_ready);
+    // Loading artwork is not user activity. Keep the current idle deadline.
+    if (!skin_ready)
+      _UpdateIdleTimer();
     return;
   }
   m_nova_active = false;
@@ -667,10 +698,19 @@ NovaRenderer::Style WeaselPanel::_NovaStyle() const {
   st.show_share = false;
   st.inline_preedit = m_style.inline_preedit;
   st.theme = nova_theme::current(&st.theme_path);
+  st.skin_window = m_hWnd;
   return st;
 }
 
-void WeaselPanel::_RefreshNova() {
+void WeaselPanel::_RefreshNova(bool skin_ready) {
+  // A TSF host can supply virtualized caret coordinates, whereas a posted
+  // message runs in the popup's per-monitor context. Keep the anchor's units
+  // for the entire composition, including redraws and recovery messages.
+  const auto caller = ThreadDpiAwarenessScope::Current();
+  if (!m_nova_anchored && !skin_ready)
+    m_nova_anchor_dpi = caller;
+  ThreadDpiAwarenessScope dpi(caller == m_nova_anchor_dpi ? nullptr
+                                                          : m_nova_anchor_dpi);
   RECT work{0, 0, 1920, 1080};
   if (HMONITOR mon = MonitorFromRect(&m_inputPos, MONITOR_DEFAULTTONEAREST)) {
     // 多显示器混合 DPI（如主屏 100% + 副屏 200%）：先按目标屏幕有效 DPI
@@ -710,7 +750,8 @@ void WeaselPanel::_RefreshNova() {
     m_nova_anchored = have_pos;
   }
   m_nova_active = true;
-  m_nova_hover = -1;
+  if (!skin_ready)
+    m_nova_hover = -1;
   m_nova_pressed = -1;
   IDWriteFactory* dwrite = m_pD2D->m_pWriteFactory.Get();
   const bool shown =
@@ -730,7 +771,12 @@ void WeaselPanel::_RefreshNova() {
     y = work.bottom - size.cy;
   if (y < work.top)
     y = work.top;
-  if (m_nova.has_skin()) {
+  if (m_nova.has_skin() &&
+      !ThreadDpiAwarenessScope::UsesPhysicalPixels(m_nova_anchor_dpi)) {
+    // SetWindowPos may scale a logical offset a second time. Keep the native
+    // window bounds and clip the artwork instead of moving its hit targets.
+    m_nova.FitMargins(0, 0, 0, 0);
+  } else if (m_nova.has_skin()) {
     m_nova.FitMargins((x - work.left) / scale, (y - work.top) / scale,
                       (work.right - x - size.cx) / scale,
                       (work.bottom - y - size.cy) / scale, scale);
@@ -1856,6 +1902,10 @@ LRESULT WeaselPanel::OnLeftClickUp(UINT uMsg, WPARAM wParam, LPARAM lParam) {
                              GET_Y_LPARAM(lParam) / scale);
     int pressed = m_nova_pressed;
     m_nova_pressed = -1;
+    // Keep both ends of the click on the same layout. The selection callback
+    // can destroy this window, so schedule any deferred refresh before it.
+    if (pressed >= 0 && m_nova.SkinReady())
+      ::PostMessageW(m_hWnd, NovaRenderer::kSkinReady, 0, 0);
     if (idx >= 0 && idx == pressed)
       _NovaPerform(idx);
     return 0;
@@ -2038,6 +2088,13 @@ LRESULT WeaselPanel::MsgHandler(HWND hwnd,
         }
       }
       break;
+    case NovaRenderer::kSkinReady:
+      // An old notification can only wake the current view. Never show a
+      // hidden panel or disturb a hit between button down and button up.
+      if (m_nova_active && m_nova_pressed < 0 && m_nova.SkinReady() &&
+          ::IsWindowVisible(hwnd) && _NovaWanted())
+        _Refresh(true);
+      return 0;
     case WM_WEASEL_REFRESH:
       m_refreshPending = false;
       Refresh();

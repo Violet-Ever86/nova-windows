@@ -33,7 +33,7 @@ if not exist "%out%" mkdir "%out%"
 pushd "%out%" || exit /b 1
 set "flags=/nologo /MP /std:c++17 /utf-8 /EHsc /MT /DUNICODE /D_UNICODE /DNOMINMAX"
 cl.exe %flags% /I"%include_ui%" /LD "%~dp0Incompatible.cpp" /Fe:Incompatible.dll || goto failed
-cl.exe %flags% /I"%~dp0." /I"%root%\include" /I"%include_ui%" "%~dp0SkinHostTest.cpp" "%root%\WeaselUI\NovaRenderer.cpp" %sources% /Fe:SkinHostTest.exe /link d2d1.lib dwrite.lib windowscodecs.lib ole32.lib || goto failed
+cl.exe %flags% /I"%~dp0." /I"%root%\include" /I"%include_ui%" "%~dp0SkinHostTest.cpp" "%root%\WeaselUI\NovaRenderer.cpp" %sources% /Fe:SkinHostTest.exe /link d2d1.lib dwrite.lib windowscodecs.lib ole32.lib user32.lib || goto failed
 SkinHostTest.exe "%dll%" "%fixture%" "%exported%" || goto failed
 cl.exe %flags% /I"%include_ui%" "%~dp0ThemeCacheTest.cpp" %sources% /Fe:ThemeCacheTest.exe /link advapi32.lib || goto failed
 ThemeCacheTest.exe "%fixture%" || goto failed

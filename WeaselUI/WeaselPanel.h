@@ -53,7 +53,8 @@ class WeaselPanel {
   void _ApplyServerSnapshot(const ServerUiSnapshot& snap);
   // Nova candidate panel (nova-ui), used when the Nova schema is active.
   bool _NovaWanted() const;
-  void _RefreshNova();
+  void _Refresh(bool skin_ready);
+  void _RefreshNova(bool skin_ready);
   void _NovaPerform(int hit_index);
   NovaRenderer::Style _NovaStyle() const;
   void _Reposition(bool adj = false);
@@ -137,6 +138,7 @@ class WeaselPanel {
   NovaRenderer m_nova;
   bool m_nova_active = false;
   bool m_nova_anchored = false;
+  DPI_AWARENESS_CONTEXT m_nova_anchor_dpi = nullptr;
   bool m_nova_upward = false;
   bool m_nova_tracking = false;
   int m_nova_left = 0;

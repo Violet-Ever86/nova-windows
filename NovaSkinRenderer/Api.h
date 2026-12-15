@@ -29,9 +29,11 @@ struct Layout {
 };
 
 // Resolve NovaSkinGetApi(kVersion) once. Keep the DLL loaded until close.
-// Use one handle per view, on its rendering thread. No input pointers are
-// retained after arrange. Paint uses the last successful arrangement and the
-// transform supplied by the client. On failure use the base theme.
+// Open may run on a COM worker. Its result owns only CPU data and can be
+// handed off once to a view. From the first arrange onwards, including close,
+// use that view's rendering thread. No input pointers are retained after
+// arrange. Paint uses the last successful arrangement and the transform
+// supplied by the client. On failure use the base theme.
 struct Api {
   void*(WINAPI* open)(const wchar_t* theme_path);
   void(WINAPI* close)(void* handle);
