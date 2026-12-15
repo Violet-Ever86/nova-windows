@@ -23,6 +23,7 @@
 #include <windows.h>
 #if !defined(NOVA_THEME_REGISTRY_ONLY) && __has_include(<nova_ui.h>)
 #include <nova_ui.h>
+#include "NovaTypography.h"
 #define NOVA_THEME_HAS_UI 1
 #else
 #define NOVA_THEME_HAS_UI 0
@@ -375,11 +376,12 @@ inline ThemePtr load(const std::wstring& id) {
 // 面板用：当前主题。最多每秒重新看一次注册表和文件修改时间，
 // 这样换主题、改主题文件、系统换深浅色都不用重启应用。
 struct ThemeStamp {
-  fs::file_time_type theme{}, manifest{}, skin{}, component{};
+  fs::file_time_type theme{}, manifest{}, skin{}, component{}, typography{};
   DWORD plugins_gen = 0;
   bool operator==(const ThemeStamp& other) const {
     return theme == other.theme && manifest == other.manifest &&
            skin == other.skin && component == other.component &&
+           typography == other.typography &&
            plugins_gen == other.plugins_gen;
   }
 };
@@ -400,13 +402,17 @@ inline ThemeStamp theme_stamp(const fs::path& path) {
     const auto folder = path.parent_path();
     stamp.manifest = modified(folder / L"manifest.yaml");
     stamp.skin = modified(folder / L"skin.yaml");
-    if (stamp.skin != fs::file_time_type{}) {
+    stamp.typography = modified(folder / L"typography.yaml");
+    if (stamp.skin != fs::file_time_type{} ||
+        stamp.typography != fs::file_time_type{}) {
       // An in-place package update can preserve every ZIP timestamp. Use
       // the plugin store's generation without pulling in the settings UI.
       DWORD size = sizeof(stamp.plugins_gen);
       RegGetValueW(HKEY_CURRENT_USER, kRegKey, L"NovaPluginsGen",
                    RRF_RT_REG_DWORD | RRF_ZEROONFAILURE, nullptr,
                    &stamp.plugins_gen, &size);
+      if (stamp.skin == fs::file_time_type{})
+        return stamp;
       const auto dll = renderer_path();
       if (!dll.empty())
         stamp.component = modified(dll);
@@ -419,7 +425,9 @@ inline std::atomic<bool> refresh_requested{false};
 
 // Only publish a path for image preparation when this revision has both a
 // valid base theme and a skin description. Plain themes never queue workers.
-inline ThemePtr current(fs::path* skin_theme_path = nullptr) {
+inline ThemePtr current(fs::path* skin_theme_path = nullptr,
+                        nova_type::Rows* typography = nullptr) {
+  static nova_type::Rows rows;
   static std::mutex mutex;
   static ThemePtr cached;
   static fs::path cached_path;
@@ -437,10 +445,13 @@ inline ThemePtr current(fs::path* skin_theme_path = nullptr) {
       cached = wrap(theme);
       const char* problems = theme ? nova_ui_theme_problems(theme) : nullptr;
       loaded = problems && !*problems;
+      rows = loaded && stamp.typography != fs::file_time_type{}
+                 ? nova_type::load(p) : nova_type::Rows{};
       cached_path = std::move(p);
       cached_stamp = stamp;
     }
   }
+  if (typography) *typography = rows;
   if (skin_theme_path)
     *skin_theme_path = loaded && cached_stamp.skin != fs::file_time_type{}
                            ? cached_path

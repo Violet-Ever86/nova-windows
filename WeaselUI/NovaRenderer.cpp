@@ -1,4 +1,5 @@
 #include "NovaRenderer.h"
+#include "NovaRowLayout.h"
 #include "../NovaSkinRenderer/Api.h"
 #include <NovaLoaderLock.h>
 #include <NovaTheme.h>
@@ -297,6 +298,8 @@ struct NovaRenderer::Impl {
   NovaUILayout* layout = nullptr;
   const NovaUILayoutView* view = nullptr;
   const NovaUIContent* source = nullptr;
+  NovaRowLayout rows;
+  bool measuring_preedit = false;
 
   void ReleaseLayout() {
     if (layout)
@@ -321,7 +324,9 @@ struct NovaRenderer::Impl {
       } else if (f.empty()) {
         f = L"Microsoft YaHei UI";
       }
-      float size = (float)nova_ui_font_size(role, ui.font_size);
+      float size = role == NOVA_FONT_LETTER && style.rows.points
+                       ? style.rows.points * 96.f / 72
+                       : (float)nova_ui_font_size(role, ui.font_size);
       HRESULT hr = dwrite->CreateTextFormat(
           f.c_str(), nullptr, weight, DWRITE_FONT_STYLE_NORMAL,
           DWRITE_FONT_STRETCH_NORMAL, size, L"zh-cn", &formats[i]);
@@ -333,13 +338,15 @@ struct NovaRenderer::Impl {
   }
 
   ComPtr<IDWriteTextLayout> TextLayout(const std::wstring& text,
-                                       NovaUIFont role) {
+                                       NovaUIFont role, bool preedit = false) {
     ComPtr<IDWriteTextLayout> tl;
     IDWriteTextFormat* fmt = Format(role);
     if (!fmt)
       return tl;
     dwrite->CreateTextLayout(text.c_str(), (UINT32)text.size(), fmt, 100000.0f,
                              100000.0f, &tl);
+    if (tl && preedit && style.rows.points)
+      tl->SetFontSize(style.rows.points * 96.f / 72, {0, UINT32(text.size())});
     // Preedit and mixed candidates both use BODY. Apply the same family
     // ranges for measurement and painting so hit regions follow the glyphs.
     if (tl && role == NOVA_FONT_BODY && !mono.empty() && mono != face) {
@@ -370,7 +377,10 @@ static double MeasureCallback(const char* text, NovaUIFont font, void* user) {
   std::wstring w = ToWide(text);
   if (w.empty())
     return 0;
-  auto tl = impl->TextLayout(w, font);
+  // AddPreedit is the first measurement when a preedit exists. Subsequent
+  // BODY runs (even identical text) must use the candidate size.
+  auto tl = impl->TextLayout(w, font, impl->measuring_preedit);
+  impl->measuring_preedit = false;
   if (!tl)
     return 0;
   DWRITE_TEXT_METRICS m{};
@@ -447,7 +457,14 @@ void NovaRenderer::FitMargins(double left,
 
 double NovaRenderer::FullHeight(const Style& style) {
   NovaUIStyle s = UIStyleOf(style);
-  return nova_ui_full_height(&s);
+  double total = nova_ui_full_height(&s);
+  const auto& rows = style.rows;
+  if (!rows.automatic()) {
+    double size = rows.points ? rows.points * 96. / 72 : s.font_size;
+    total += std::ceil(size * (s.row_height > 0 ? s.row_height : 1.5)) + rows.gap;
+    if (rows.fixed) total += rows.y - nova_ui_style_edge(&s);
+  }
+  return total;
 }
 
 double NovaRenderer::Edge(const Style& style) {
@@ -539,7 +556,7 @@ bool NovaRenderer::BuildContent(IDWriteFactory* dwrite,
     mono = FirstFace(ThemeText(style.theme, "font/mono"));
   }
   if (d.dwrite != dwrite || d.face != face || d.mono != mono ||
-      d.ui.font_size != ui.font_size) {
+      d.ui.font_size != ui.font_size || d.style.rows.points != style.rows.points) {
     for (auto& f : d.formats)
       f.Reset();
   }
@@ -570,13 +587,29 @@ bool NovaRenderer::BuildContent(IDWriteFactory* dwrite,
     d.layout = nullptr;
     d.view = nullptr;
   }
+  const bool words = view->block_count || view->candidate_count;
+  const bool preedit = view->preedit && *view->preedit;
+  const bool letters = view->letters && *view->letters &&
+                       (view->block_count || (!words && !preedit));
+  const auto& rows = style.rows;
+  // Status messages and ordinary lists without a pinyin row keep the base
+  // layout. A fixed pair opens above the caret as a single top-down unit.
+  const bool custom = !rows.automatic() && (letters != preedit) &&
+                      (letters || words);
+  const bool fixed = custom && rows.fixed;
+  const bool reverse = upward && !fixed;
+  d.measuring_preedit = custom && preedit;
+  if (fixed)
+    max_width = (std::max)(1., max_width - rows.x - rows.dx + nova_ui_style_edge(&d.ui));
   d.layout = nova_ui_layout_create(view, &d.ui, MeasureCallback, &d, max_width,
-                                   upward ? 1 : 0);
+                                   reverse ? 1 : 0);
   if (!d.layout) {
     Reset();
     return false;
   }
   d.view = nova_ui_layout_view(d.layout);
+  if (custom)
+    d.view = d.rows.apply(d.view, d.ui, rows, letters, letters && reverse, words);
   left_ = top_ = 0;
   width_ = d.view->width;
   height_ = d.view->height;
@@ -596,7 +629,9 @@ bool NovaRenderer::BuildContent(IDWriteFactory* dwrite,
   }
 #endif
   if (d.skin) {
-    const auto geometry = SkinGeometry(*d.view, d.ui, upward);
+    auto geometry = SkinGeometry(*d.view, d.ui, reverse);
+    geometry.fixed_origin = fixed;
+    if (custom) geometry.row_gap = float(rows.gap);
     if (d.skin->api->arrange(d.skin->handle, &geometry, &d.decoration)) {
       const auto& e = d.decoration.extra;
       FitMargins(e.left, e.top, e.right, e.bottom);
@@ -712,7 +747,9 @@ bool NovaRenderer::Paint(ID2D1RenderTarget* rt, float scale, int hover) const {
     std::wstring w = ToWide(r.text);
     if (w.empty())
       continue;
-    auto tl = dm.TextLayout(w, r.font);
+    const bool preedit = i == 0 && d.source->preedit && *d.source->preedit &&
+                         (d.source->candidate_count || d.source->block_count);
+    auto tl = dm.TextLayout(w, r.font, preedit);
     if (!tl)
       continue;
     const bool input = r.font == NOVA_FONT_LETTER ||

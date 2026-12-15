@@ -6,13 +6,15 @@
 // The client owns COM initialization, the D2D draw pass and the text layout.
 namespace nova_skin {
 
-inline constexpr UINT kVersion = 2;
+inline constexpr UINT kVersion = 3;
 
 // Host-computed logical bounds. A zero last edge means no candidate rows.
 struct Geometry {
   float width, height, edge;
   float first, last, main_right;
   BOOL has_blocks, upward;
+  BOOL fixed_origin = FALSE;
+  float row_gap = 6;
 };
 
 struct Insets {

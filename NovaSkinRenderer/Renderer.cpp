@@ -294,7 +294,8 @@ Layout Skin::Arrange(const Geometry& v) {
     plan.has_pinyin = TRUE;
     plan.pinyin = *pinyin;
   }
-  const auto& [w, h, edge, first, last, main_right, has_blocks, upward] = v;
+  const auto& [w, h, edge, first, last, main_right, has_blocks, upward,
+               fixed, gap] = v;
   float top = 0, bottom = h, right = w;
   // Only the main row owns the decorations. Do not resize it for a longer
   // alternative, nor for extra rows that open on the far side of the caret.
@@ -307,28 +308,31 @@ Layout Skin::Arrange(const Geometry& v) {
   }
   // Grow only the painted frame, including its padding. Keep text and hits
   // anchored.
-  right = (std::max)(right, min_width_ - padding_.left - padding_.right);
+  // Fixed rows already include the requested distance from the frame origin.
+  const float left = fixed ? 0.f : padding_.left;
+  right = (std::max)(right, min_width_ - left - padding_.right);
   plan.divider_end = right - edge;
   if (divider && last > 0) {
     if (has_blocks && upward && h - last > edge + 4)
-      plan.divider_y = last + 3;
+      plan.divider_y = last + gap / 2;
     else if ((!has_blocks || !upward) && first > edge + 4)
-      plan.divider_y = first - 3;
+      plan.divider_y = first - gap / 2;
   }
 
   if (divider && plan.divider_y > 0) {
     plan.has_divider = TRUE;
     plan.divider = *divider;
   }
-  float above = padding_.top, below = padding_.bottom;
+  float above = fixed ? 0.f : padding_.top, below = padding_.bottom;
   if (frame_height_ > 0) {
     // Resize around the original centre, keeping both edges outside the text.
     const float spare = (std::max)(0.f, frame_height_ - (bottom - top));
-    above = (std::clamp)(std::floor((spare + above - below) * .5f), 0.f, spare);
+    if (!fixed)
+      above = (std::clamp)(std::floor((spare + above - below) * .5f), 0.f, spare);
     below = spare - above;
   }
   auto& frame = plan.frame;
-  frame = D2D1::RectF(-padding_.left, top - above, right + padding_.right,
+  frame = D2D1::RectF(-left, top - above, right + padding_.right,
                       bottom + below);
   const float fw = frame.right - frame.left, fh = frame.bottom - frame.top;
   auto add = [&](size_t index, D2D1_RECT_F dest, D2D1_RECT_F src,
@@ -476,6 +480,7 @@ BOOL WINAPI Arrange(void* handle,
   if (!view || !result || !(view->width > 0 && view->width <= 65536) ||
       !(view->height > 0 && view->height <= 65536) ||
       !(view->edge >= 0 && view->edge <= 65536) ||
+      !(view->row_gap >= 0 && view->row_gap <= 64) ||
       !(view->main_right >= 0 && view->main_right <= 131072) ||
       !(view->first >= 0 && view->first <= view->height) ||
       !(view->last >= 0 && view->last <= view->height) ||

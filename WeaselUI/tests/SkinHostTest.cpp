@@ -368,6 +368,40 @@ void run(const fs::path& dll, const fs::path& root, const fs::path& exported) {
     host.Reset();
     REQUIRE(!host.has_skin() && !GetModuleHandleW(dll.c_str()));
   }
+  {
+    NovaRenderer host;
+    for (int points : {12, 24}) {
+      auto adjusted = full;
+      adjusted.rows = {points, 9, true, 27, 11, -4};
+      for (auto c : {&list, &tree}) {
+        for (bool up : {false, true}) {
+          REQUIRE(host.BuildContent(g.dw.Get(), c, adjusted, 600, up));
+          auto* skin = host.skin_layout();
+          REQUIRE(skin && skin->frame.left == 0 && skin->frame.top == 0);
+          const int y = 11 + points * 2 + 9;
+          bool found_word = false, found_input = false;
+          NovaUIHit h{};
+          for (int i = 0; host.GetHit(i, &h); ++i) {
+            const auto& r = h.rect;
+            REQUIRE(host.HitTest(host.content_left() + r.x + r.width / 2,
+                                 host.content_top() + r.y + r.height / 2) == i);
+            if (h.action == NOVA_ACTION_CURSOR) {
+              REQUIRE(r.y == 11 && r.height == points * 2);
+              found_input = true;
+            }
+            if (h.action == NOVA_ACTION_FOCUS ||
+                (h.action == NOVA_ACTION_SELECT && h.value == 0)) {
+              REQUIRE(r.x == 23 && r.y == y);
+              found_word = true;
+            }
+          }
+          REQUIRE(found_word && (found_input == (c == &tree)));
+          g.draw(host, 1.5f, false);
+        }
+      }
+    }
+    std::cout << "PASS pinned input row, list, tree, directions and hits\n";
+  }
   for (auto c : {&list, &tree})
     for (bool up : {false, true}) {
       NovaRenderer plain, image;

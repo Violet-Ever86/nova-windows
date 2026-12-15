@@ -3,6 +3,7 @@
 // is on the compiler search path only for host and panel tests.
 #include <windows.h>
 #include <nova_ui.h>
+#include <NovaTypography.h>
 
 #include <atomic>
 #include <filesystem>
@@ -13,7 +14,7 @@ inline std::atomic<bool> refresh_requested{false};
 inline std::filesystem::path component;
 inline std::shared_ptr<NovaUITheme> panel_theme;
 inline std::filesystem::path panel_skin;
-inline auto current(std::filesystem::path* path) {
+inline auto current(std::filesystem::path* path, nova_type::Rows* = nullptr) {
   *path = panel_skin;
   return panel_theme;
 }

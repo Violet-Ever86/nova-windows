@@ -43,6 +43,7 @@ enum : int {
   IDC_DARK = 302,
   IDC_APPLY = 303,
   IDC_REVERT = 304,
+  IDC_PREVIEW_UP = 329,
   IDC_EDIT = 310,
   IDC_DUPLICATE = 311,
   IDC_REMOVE = 312,
@@ -270,6 +271,8 @@ struct Preview {
   nova_theme::ThemePtr theme;
   fs::path theme_path;
   weasel::NovaRenderer tree, list;
+  nova_type::Rows rows;
+  bool upward = false;
   ComPtr<ID2D1HwndRenderTarget> rt;
 };
 
@@ -279,7 +282,8 @@ Preview* preview_of(HWND hwnd) {
 
 void set_preview_theme(HWND hwnd,
                        nova_theme::ThemePtr theme,
-                       const fs::path& path = {}) {
+                       const fs::path& path = {},
+                       const fs::path& metadata = {}) {
   Preview* p = preview_of(hwnd);
   if (!p)
     return;
@@ -287,6 +291,9 @@ void set_preview_theme(HWND hwnd,
   // 保留基础样式；预览不查询当前生效主题或改动它的注册表路径。
   const char* problems = theme ? nova_ui_theme_problems(theme.get()) : nullptr;
   p->theme_path = problems && !*problems ? path : fs::path();
+  p->rows = problems && !*problems
+                ? nova_type::load(metadata.empty() ? path : metadata)
+                : nova_type::Rows{};
   p->theme = std::move(theme);
   InvalidateRect(hwnd, NULL, FALSE);
 }
@@ -299,11 +306,12 @@ HRESULT draw_preview(HWND hwnd,
   weasel::NovaRenderer::Style style;
   style.theme = p.theme ? p.theme : nova_theme::wrap(nullptr);
   style.theme_path = p.theme_path;
+  style.rows = p.rows;
   style.skin_window = hwnd;
   constexpr double pad = 10;
   const double max_width = (std::max)(120., size.width / dpi_scale - 2 * pad);
   const bool tree = p.tree.BuildContent(dwrite(), &sample().tree_content, style,
-                                        max_width, false);
+                                        max_width, p.upward);
   const bool list = p.list.BuildContent(dwrite(), &sample().list_content, style,
                                         max_width, false);
 
@@ -1114,7 +1122,8 @@ void show_preview() {
   }
   SetWindowTextW(p.caption, caption.c_str());
   set_preview_theme(p.preview, valid ? std::move(theme) : nova_theme::wrap(nullptr),
-                    valid && e->static_skin ? e->path : fs::path());
+                    valid && e->static_skin ? e->path : fs::path(),
+                    valid && !e->plugin_path.empty() ? e->path : fs::path());
   if (!valid)
     message(L"主题不可用，预览显示默认样式。请选择其他主题。");
 }
@@ -1429,7 +1438,10 @@ void BuildPage(HWND parent,
   for (HWND c : {p.light, p.dark, p.theme})
     SendMessageW(c, CB_SETDROPPEDWIDTH, m.px(w), 0);
   y += 40;
-  p.caption = keep(m.make(L"STATIC", L"", SS_LEFT, x, y, w, 20));
+  p.caption = keep(m.make(L"STATIC", L"", SS_LEFT | SS_ENDELLIPSIS,
+                          x, y, w - 120, 20));
+  keep(m.make(L"BUTTON", L"词块向上展开", BS_AUTOCHECKBOX | WS_TABSTOP,
+              x + w - 116, y, 116, 20, IDC_PREVIEW_UP));
   y += 24;
   p.preview = keep(CreateWindowExW(0, kPreviewClass, L"", WS_CHILD | WS_VISIBLE,
                                    m.px(x), m.px(y), m.px(w), m.px(288), parent,
@@ -1503,6 +1515,12 @@ bool OnCommand(HWND parent, WPARAM wp, LPARAM lp) {
   if (code != BN_CLICKED)
     return false;
   switch (id) {
+    case IDC_PREVIEW_UP:
+      if (auto* sample = preview_of(p.preview)) {
+        sample->upward = IsDlgButtonChecked(parent, IDC_PREVIEW_UP) == BST_CHECKED;
+        InvalidateRect(p.preview, nullptr, FALSE);
+      }
+      return true;
     case IDC_APPLY:
       apply_preview();
       return true;

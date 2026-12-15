@@ -114,6 +114,20 @@ int wmain(int argc, wchar_t** argv) {
     const auto base = nova_theme::current(&resolved);
     Check(base && !*nova_ui_theme_problems(base.get()) && resolved.empty(),
           "base theme does not request image work");
+    const auto rows = folder / L"typography.yaml";
+    std::ofstream(rows) << "version: 1\nfixed: 1\nx: 27\ny: 11\ncandidate_dx: -4\n"
+                           "gap: 9\npinyin_size: 12\n";
+    nova_type::Rows layout;
+    tick += 1000;
+    Check(nova_theme::current(&resolved, &layout) != base && resolved.empty() &&
+              layout.fixed && layout.x == 27 && layout.y == 11 &&
+              layout.dx == -4 && layout.gap == 9 && layout.points == 12,
+          "typography works without the images component");
+    std::ofstream(rows) << "version: 1\nfixed: 1\npinyin_size: 999\n";
+    ++generation;
+    tick += 1000;
+    nova_theme::current(&resolved, &layout);
+    Check(layout.automatic(), "bad row metadata reverts to automatic");
     std::cout << "Theme cache tests passed\n";
   } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';

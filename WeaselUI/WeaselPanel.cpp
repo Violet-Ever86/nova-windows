@@ -699,7 +699,7 @@ NovaRenderer::Style WeaselPanel::_NovaStyle() const {
               m_style.layout_type == UIStyle::LAYOUT_HORIZONTAL_FULLSCREEN;
   st.show_share = false;
   st.inline_preedit = m_style.inline_preedit;
-  st.theme = nova_theme::current(&st.theme_path);
+  st.theme = nova_theme::current(&st.theme_path, &st.rows);
   st.skin_window = m_hWnd;
   return st;
 }

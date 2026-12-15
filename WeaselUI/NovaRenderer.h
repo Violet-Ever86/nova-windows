@@ -3,6 +3,7 @@
 // lays it out with nova-ui and paints it with Direct2D / DirectWrite.
 // Coordinates are logical (96 dpi) units; Paint() applies the dpi scale.
 #include <WeaselIPCData.h>
+#include <NovaTypography.h>
 #include <d2d1.h>
 #include <dwrite.h>
 #include <nova_ui.h>
@@ -36,6 +37,7 @@ class NovaRenderer {
     // Live panels prepare images off-thread. Windowless callers are
     // synchronous.
     HWND skin_window = nullptr;
+    nova_type::Rows rows;
   };
 
   NovaRenderer();
