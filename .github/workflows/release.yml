@@ -31,6 +31,7 @@ jobs:
     runs-on: windows-2022
     outputs:
       version: ${{ steps.meta.outputs.version }}
+      core_version: ${{ steps.meta.outputs.core_version }}
       vi_version: ${{ steps.meta.outputs.vi_version }}
       unsigned_artifact_id: ${{ steps.upload_bins.outputs.artifact-id }}
     steps:
@@ -46,8 +47,9 @@ jobs:
           VER_NUM="${VER%%-*}"
           VI_VER="$(echo "${VER_NUM}.0.0.0" | cut -d. -f1-4)"
           echo "version=${VER}" >> "$GITHUB_OUTPUT"
+          echo "core_version=${VER_NUM}" >> "$GITHUB_OUTPUT"
           echo "vi_version=${VI_VER}" >> "$GITHUB_OUTPUT"
-          echo "Building Nova Windows v${VER} (VI=${VI_VER})"
+          echo "Building Nova Windows v${VER} (CORE=${VER_NUM}, VI=${VI_VER})"
 
       - name: Disable git autocrlf for patch compatibility
         shell: bash
@@ -88,7 +90,7 @@ jobs:
       - name: Set up pinned deps and build binaries
         shell: cmd
         env:
-          NOVA_APP_VERSION: ${{ steps.meta.outputs.version }}
+          NOVA_APP_VERSION: ${{ steps.meta.outputs.core_version }}
           NOVA_SKIP_NSIS: '1'
         run: |
           call "%NOVA_ROOT%\nova-windows\nova\win-setup\setup.bat"
@@ -125,6 +127,23 @@ jobs:
         with:
           name: nova-binaries-unsigned
           path: stage-binaries/
+          if-no-files-found: error
+
+      - name: Stage and upload ggml runtime DLLs
+        shell: pwsh
+        run: |
+          $stage = "$PWD\stage-ggml"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item -Force "$env:NOVA_ROOT\nova-windows\output\ggml.dll" "$stage\"
+          Copy-Item -Force "$env:NOVA_ROOT\nova-windows\output\ggml-base.dll" "$stage\"
+          Copy-Item -Force "$env:NOVA_ROOT\nova-windows\output\ggml-cpu-*.dll" "$stage\"
+          Get-ChildItem $stage | Format-Table Name, Length
+
+      - name: Upload ggml runtime DLLs artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: nova-ggml-dlls
+          path: stage-ggml/
           if-no-files-found: error
 
   sign-binaries:
@@ -191,6 +210,12 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: nova-binaries-unsigned
+          path: nova-windows/output
+
+      - name: Download ggml runtime DLLs
+        uses: actions/download-artifact@v4
+        with:
+          name: nova-ggml-dlls
           path: nova-windows/output
 
       - name: Cache dictionary & language model downloads
