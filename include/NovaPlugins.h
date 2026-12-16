@@ -42,7 +42,7 @@ namespace fs = std::filesystem;
 
 // min_nova 和它比。可通过编译宏 NOVA_APP_VERSION 覆盖，发版时与 novaplugin.py
 // 的 NOVA_VERSION 保持一致。
-inline constexpr const char* kFallbackNovaVersion = "1.0.6";
+inline constexpr const char* kFallbackNovaVersion = "1.0.6.3";
 
 inline constexpr bool is_valid_nova_version(const char* raw) {
   if (!raw || raw[0] == '\0')

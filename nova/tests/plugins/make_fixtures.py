@@ -240,6 +240,12 @@ make("edge-lang-list", base_m("edge-lang-list", "dict", "lang: [en]\n"), {"words
 make("hook-meta-ok",
      hk("hook-meta-ok", "api_version: 2\npriority: 50\nhook_point: key, filter\ncapabilities: clear_composition, override_empty_tree\n"),
      {"hook.lua": "-- os.execute('safe in comment')\nlocal s = 'io.open'\nreturn {}\n"})
+make("hook-caps-transform",
+     hk("hook-caps-transform", "api_version: 2\nhook_point: key, filter\ncapabilities: [toggle_mode, transform_text]\n"),
+     {"hook.lua": "return {}\n"})
+make("hook-caps-mixed-bad",
+     hk("hook-caps-mixed-bad", "capabilities: toggle_mode, transform_texts\n"),
+     {"hook.lua": "return {}\n"})
 make("hook-meta-bad",
      hk("hook-meta-bad", "api_version: 9\npriority: high\nhook_point: bogus\ncapabilities: god_mode\n"),
      {"hook.lua": "return {}\n"})

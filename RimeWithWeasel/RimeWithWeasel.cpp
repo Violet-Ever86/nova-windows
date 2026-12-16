@@ -37,6 +37,34 @@ static bool NovaProperty(RimeSessionId session_id,
   return true;
 }
 
+// Nova 繁体输出（会话属性 nova_output，由 mode-switch 这类插件设置）：引擎上屏已在 librime 的
+// FormatText 里转换；界面显示的词块树、候选、预编辑和前端自己发的上屏在这里转。没设时原样返回。
+static std::string NovaOutputConfig(RimeSessionId session_id) {
+  char buffer[64] = {0};
+  if (!session_id ||
+      !rime_api->get_property(session_id, "nova_output", buffer, sizeof(buffer)) ||
+      buffer[sizeof(buffer) - 1] != 0)
+    return std::string();
+  return buffer;
+}
+
+static std::string NovaOutputU8(const std::string& config, const std::string& text) {
+  if (config.empty() || text.empty())
+    return text;
+  char* converted = RimeNovaOutputConvert(config.c_str(), text.c_str());
+  if (!converted)
+    return text;
+  std::string out = converted;
+  RimeNovaOutputFree(converted);
+  return out;
+}
+
+static void NovaOutputWide(const std::string& config, std::wstring& text) {
+  if (config.empty() || text.empty())
+    return;
+  text = string_to_wstring(NovaOutputU8(config, wtou8(text)).c_str(), CP_UTF8);
+}
+
 // Returns true (and fills `nova`) when the Nova schema is driving this session.
 static bool FillNovaData(RimeSessionId session_id, NovaData& nova) {
   nova.clear();
@@ -72,6 +100,10 @@ static bool FillNovaData(RimeSessionId session_id, NovaData& nova) {
     nova.idle_ms = _wtoi(idle_str.c_str());
   const char* input = rime_api->get_input(session_id);
   nova.input = input ? string_to_wstring(input, CP_UTF8) : std::wstring();
+  const std::string output = NovaOutputConfig(session_id);
+  NovaOutputWide(output, nova.tree);
+  NovaOutputWide(output, nova.list);
+  NovaOutputWide(output, nova.pending_prefix);
   nova.on = true;
   return true;
 }
@@ -402,7 +434,8 @@ void RimeWithWeaselHandler::_NovaTakeTyped(RimeSessionId session_id) {
   }
   std::wstring pending;
   if (NovaProperty(session_id, "nova_pending_prefix", 4096, pending))
-    m_nova_pending_commit += wtou8(pending);
+    m_nova_pending_commit +=
+        NovaOutputU8(NovaOutputConfig(session_id), wtou8(pending));
   m_nova_pending_commit += text;
   rime_api->clear_composition(session_id);
 }
@@ -839,12 +872,15 @@ void RimeWithWeaselHandler::_ReadClientInfo(WeaselSessionId ipc_id,
 }
 
 void RimeWithWeaselHandler::_GetCandidateInfo(CandidateInfo& cinfo,
-                                              RimeContext& ctx) {
+                                              RimeContext& ctx,
+                                              RimeSessionId session_id) {
+  const std::string output = NovaOutputConfig(session_id);
   cinfo.candies.resize(ctx.menu.num_candidates);
   cinfo.comments.resize(ctx.menu.num_candidates);
   cinfo.labels.resize(ctx.menu.num_candidates);
   for (int i = 0; i < ctx.menu.num_candidates; ++i) {
-    cinfo.candies[i].str = escape_string(u8tow(ctx.menu.candidates[i].text));
+    cinfo.candies[i].str = escape_string(
+        u8tow(NovaOutputU8(output, ctx.menu.candidates[i].text).c_str()));
     if (ctx.menu.candidates[i].comment) {
       cinfo.comments[i].str =
           escape_string(u8tow(ctx.menu.candidates[i].comment));
@@ -1635,7 +1671,7 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
     bool has_candidates = ctx.menu.num_candidates > 0;
     CandidateInfo cinfo;
     if (has_candidates) {
-      _GetCandidateInfo(cinfo, ctx);
+      _GetCandidateInfo(cinfo, ctx, session_id);
     }
     if (is_composing) {
       const auto& preedit = ctx.composition.preedit;
@@ -1649,7 +1685,15 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
       switch (session_status.style.preedit_type) {
         case UIStyle::PREVIEW: {
           if (ctx.commit_text_preview) {
-            const char* first_utf8 = ctx.commit_text_preview;
+            // 繁体输出：转换后长度不变才用（光标下标按字数算）。
+            const std::string preview_raw = ctx.commit_text_preview;
+            const std::string preview_out =
+                NovaOutputU8(NovaOutputConfig(session_id), preview_raw);
+            const char* first_utf8 =
+                utf8towcslen(preview_out.c_str(), (int)preview_out.size()) ==
+                        utf8towcslen(preview_raw.c_str(), (int)preview_raw.size())
+                    ? preview_out.c_str()
+                    : ctx.commit_text_preview;
             const size_t first_len = std::strlen(first_utf8);
             const std::wstring first_w = escape_string(u8tow(first_utf8));
             const std::wstring tmp = u8towstring(first_utf8, (int)first_len);
@@ -2352,7 +2396,15 @@ void RimeWithWeaselHandler::_GetContext(Context& weasel_context,
   RIME_STRUCT(RimeContext, ctx);
   if (rime_api->get_context(session_id, &ctx)) {
     if (ctx.composition.length > 0) {
-      weasel_context.preedit.str = u8tow(ctx.composition.preedit);
+      // 繁体输出：转换后长度不变才用，高亮范围按原文的下标算。
+      const std::string preedit_out =
+          NovaOutputU8(NovaOutputConfig(session_id), ctx.composition.preedit);
+      weasel_context.preedit.str =
+          utf8towcslen(preedit_out.c_str(), (int)preedit_out.size()) ==
+                  utf8towcslen(ctx.composition.preedit,
+                               (int)std::strlen(ctx.composition.preedit))
+              ? u8tow(preedit_out.c_str())
+              : u8tow(ctx.composition.preedit);
       if (ctx.composition.sel_start < ctx.composition.sel_end) {
         TextAttribute attr;
         attr.type = HIGHLIGHTED;
@@ -2366,7 +2418,7 @@ void RimeWithWeaselHandler::_GetContext(Context& weasel_context,
     }
     if (ctx.menu.num_candidates) {
       CandidateInfo& cinfo(weasel_context.cinfo);
-      _GetCandidateInfo(cinfo, ctx);
+      _GetCandidateInfo(cinfo, ctx, session_id);
       for (auto& cand : cinfo.candies)
         cand.str = unescape_string(cand.str);
       for (auto& label : cinfo.labels)
