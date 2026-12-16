@@ -43,7 +43,8 @@ jobs:
           else
             VER="${GITHUB_REF_NAME#v}"
           fi
-          VI_VER="$(echo "${VER}.0.0.0" | cut -d. -f1-4)"
+          VER_NUM="${VER%%-*}"
+          VI_VER="$(echo "${VER_NUM}.0.0.0" | cut -d. -f1-4)"
           echo "version=${VER}" >> "$GITHUB_OUTPUT"
           echo "vi_version=${VI_VER}" >> "$GITHUB_OUTPUT"
           echo "Building Nova Windows v${VER} (VI=${VI_VER})"
@@ -343,11 +344,18 @@ jobs:
 
       - name: Verify Authenticode signature & generate SHA256SUMS
         shell: pwsh
+        env:
+          SIGNPATH_POLICY: ${{ vars.SIGNPATH_POLICY_SLUG || 'release-signing' }}
         run: |
           $exe = "signed-installer\Nova-${{ needs.build-binaries.outputs.version }}-installer.exe"
           $sig = Get-AuthenticodeSignature $exe
-          Write-Host "Signature status: $($sig.Status) | Subject: $($sig.SignerCertificate.Subject)"
-          if ($sig.Status -ne 'Valid') {
+          Write-Host "Signature status: $($sig.Status) | Subject: $($sig.SignerCertificate.Subject) | Policy: $($env:SIGNPATH_POLICY)"
+          if ($env:SIGNPATH_POLICY -eq 'test-signing') {
+            if (-not $sig.SignerCertificate) {
+              Write-Error "Missing Authenticode signature on test-signed installer: $($sig.Status)"
+              exit 1
+            }
+          } elseif ($sig.Status -ne 'Valid') {
             Write-Error "Invalid Authenticode signature: $($sig.Status)"
             exit 1
           }
