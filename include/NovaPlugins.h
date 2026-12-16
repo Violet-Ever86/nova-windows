@@ -1001,7 +1001,8 @@ struct Check {
           errors.push_back(u8"capabilities 应为列表或逗号分隔字符串");
         } else {
           static const std::unordered_set<std::string> kCaps = {
-              "clear_composition", "override_empty_tree", "toggle_mode", "transform_text"};
+              "clear_composition", "override_empty_tree", "toggle_mode",
+              "transform_text"};
           for (const auto& item : collect_items("capabilities")) {
             if (!kCaps.count(item))
               errors.push_back(u8"capabilities 含有未知能力：" + item);
@@ -1020,7 +1021,8 @@ struct Check {
         errors.push_back(u8"appearance 只能是 light 或 dark，现在是 " + av);
     }
     if (const auto* min_nova = m.get("min_nova")) {
-      // 规则见 NovaVersion.h（1.1.0-beta.N 早于 1.1.0）；和 Python、Swift 校验器一致。
+      // 规则见 NovaVersion.h（1.1.0-beta.N 早于 1.1.0）；
+      // 和 Python、Swift 校验器一致。
       if (::nova_version::compare(nova_version, *min_nova) < 0)
         errors.push_back(u8"要 Nova " + *min_nova + u8" 以上");
     }

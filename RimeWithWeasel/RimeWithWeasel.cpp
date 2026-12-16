@@ -37,18 +37,23 @@ static bool NovaProperty(RimeSessionId session_id,
   return true;
 }
 
-// Nova 繁体输出（会话属性 nova_output，由 mode-switch 这类插件设置）：引擎上屏已在 librime 的
-// FormatText 里转换；界面显示的词块树、候选、预编辑和前端自己发的上屏在这里转。没设时原样返回。
+// Nova 繁体输出（会话属性 nova_output，
+// 由 mode-switch 这类插件设置）：
+// 引擎上屏已在 librime 的 FormatText 里转换；
+// 界面显示的词块树、候选、预编辑和前端自己发的上屏在这里转。
+// 没设时原样返回。
 static std::string NovaOutputConfig(RimeSessionId session_id) {
   char buffer[64] = {0};
   if (!session_id ||
-      !rime_api->get_property(session_id, "nova_output", buffer, sizeof(buffer)) ||
+      !rime_api->get_property(session_id, "nova_output", buffer,
+                              sizeof(buffer)) ||
       buffer[sizeof(buffer) - 1] != 0)
     return std::string();
   return buffer;
 }
 
-static std::string NovaOutputU8(const std::string& config, const std::string& text) {
+static std::string NovaOutputU8(const std::string& config,
+                                const std::string& text) {
   if (config.empty() || text.empty())
     return text;
   char* converted = RimeNovaOutputConvert(config.c_str(), text.c_str());
@@ -846,13 +851,17 @@ void RimeWithWeaselHandler::_ReadClientInfo(WeaselSessionId ipc_id,
   // set app specific options
   if (!app_name.empty()) {
     rime_api->set_property(session_id, "client_app", app_name.c_str());
-    // Nova: per-app learning (nova_learned_apps.txt, nova_lm/personal_memory_apps.tsv) keys on nova_lm_app,
-    // the exe name here (the macOS frontend sends the bundle ID). Password managers learn nothing (nova_learn_off).
+    // Nova: per-app learning (nova_learned_apps.txt,
+    // nova_lm/personal_memory_apps.tsv) keys on nova_lm_app, the exe name here
+    // (the macOS frontend sends the bundle ID). Password managers learn nothing
+    // (nova_learn_off).
     rime_api->set_property(session_id, "nova_lm_app", app_name.c_str());
-    static const char* kLearnBlocked[] = {"1password.exe", "bitwarden.exe", "keepassxc.exe", "keepass.exe"};
+    static const char* kLearnBlocked[] = {"1password.exe", "bitwarden.exe",
+                                          "keepassxc.exe", "keepass.exe"};
     bool learn_off = false;
     for (const char* blocked : kLearnBlocked)
-      if (app_name == blocked) learn_off = true;
+      if (app_name == blocked)
+        learn_off = true;
     rime_api->set_property(session_id, "nova_learn_off", learn_off ? "1" : "");
 
     auto it = m_app_options.find(app_name);
@@ -1691,7 +1700,8 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
                 NovaOutputU8(NovaOutputConfig(session_id), preview_raw);
             const char* first_utf8 =
                 utf8towcslen(preview_out.c_str(), (int)preview_out.size()) ==
-                        utf8towcslen(preview_raw.c_str(), (int)preview_raw.size())
+                        utf8towcslen(preview_raw.c_str(),
+                                     (int)preview_raw.size())
                     ? preview_out.c_str()
                     : ctx.commit_text_preview;
             const size_t first_len = std::strlen(first_utf8);

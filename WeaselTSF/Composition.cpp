@@ -381,16 +381,17 @@ bool WeaselTSF::_QueryCompositionPositionSync(TfEditCookie ec,
            r.top >= wr.top - kMargin && r.top <= wr.bottom + kMargin;
   };
   auto is_corner_point = [&](const RECT& r) -> bool {
-    // 排版还没好的宿主会返回 S_OK 加一个占位点：0 高、0 或 1 像素宽，落在窗口
-    // 的角上，或者落在显示器（工作区）的角上。WPS 在 1920x1080、任务栏 40 像素的
-    // 屏上给的是 (1919,1039,1920,1039)，是工作区右下角，不是窗口的角。
+    // 排版还没好的宿主会返回 S_OK 加一个占位点：
+    // 0 高、0 或 1 像素宽，落在窗口或显示器（工作区）的角上。
+    // WPS 在 1920x1080、任务栏 40 像素的屏上给的是
+    // (1919,1039,1920,1039)：工作区右下角，不是窗口的角。
     if (r.bottom > r.top || r.right - r.left > 1)
       return false;
     auto near_corner = [&](const RECT& a) -> bool {
       const bool atLeft = std::abs(r.left - a.left) <= 2;
       const bool atTop = std::abs(r.top - a.top) <= 2;
-      const bool atRight = std::abs(r.left - a.right) <= 2 ||
-                           std::abs(r.right - a.right) <= 2;
+      const bool atRight =
+          std::abs(r.left - a.right) <= 2 || std::abs(r.right - a.right) <= 2;
       const bool atBottom = std::abs(r.top - a.bottom) <= 2;
       return (atLeft && atTop) || (atRight && atBottom);
     };
@@ -415,7 +416,8 @@ bool WeaselTSF::_QueryCompositionPositionSync(TfEditCookie ec,
   bool gotRect = false;
   bool zeroHeightTsf = false;
   RECT zeroHeightRc = {};
-  // 宿主说 S_OK 但给的是占位角点：和 TS_E_NOLAYOUT 一样当作排版还没好。
+  // 宿主说 S_OK 但给的是占位角点：
+  // 和 TS_E_NOLAYOUT 一样当作排版还没好。
   bool layoutPending = false;
   if (pRange) {
     hrExt = pContextView->GetTextExt(ec, pRange, &rc, &fClipped);
@@ -541,8 +543,9 @@ bool WeaselTSF::_QueryCompositionPositionSync(TfEditCookie ec,
           static_cast<unsigned long>(hrExt), rc.left, rc.top, rc.right,
           rc.bottom, fallback.left, fallback.top, fallback.right,
           fallback.bottom, layoutPending ? 1 : 0));
-  // 宿主排版没好（TS_E_NOLAYOUT 或占位角点）时 Win32 光标常是假的（WPS 每次都是
-  // 同一个 (24,180)），不锁； 下一次查询（异步重试、下一个键）拿到真实坐标再锁。
+  // 宿主排版没好（TS_E_NOLAYOUT 或占位角点）时，
+  // Win32 光标常是假的（WPS 每次都是同一个 (24,180)），不锁；
+  // 下一次查询（异步重试、下一个键）拿到真实坐标再锁。
   if (haveCaret && fixed && hrExt != TS_E_NOLAYOUT && !layoutPending) {
     _inputRc = fallback;
     _inputRcSet = true;

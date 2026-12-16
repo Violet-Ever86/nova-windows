@@ -977,10 +977,10 @@ void WeaselPanel::_RefreshGdiFallback() {
   if (!m_hWnd || IsLoaderLockHeld())
     return;
   const std::wstring preedit = BuildGdiPreeditLine(m_ctx, m_style);
-  const size_t cand_count =
-      hide_candidates
-          ? 0
-          : (std::min<size_t>)(m_ctx.cinfo.candies.size(), MAX_CANDIDATES_COUNT);
+  const size_t cand_count = hide_candidates
+                                ? 0
+                                : (std::min<size_t>)(m_ctx.cinfo.candies.size(),
+                                                     MAX_CANDIDATES_COUNT);
   if (preedit.empty() && cand_count == 0) {
     m_gdi_cand_rects.clear();
     ::SetWindowPos(m_hWnd, nullptr, 0, 0, 1, 1,
@@ -1044,7 +1044,8 @@ void WeaselPanel::_RefreshGdiFallback() {
       work = mi.rcWork;
   }
   const int max_w = (std::max<int>)(px(240), (work.right - work.left) - px(16));
-  const int win_w = (std::min<int>)(max_w, (std::max<int>)(px(64), content_w + pad_x * 2));
+  const int win_w =
+      (std::min<int>)(max_w, (std::max<int>)(px(64), content_w + pad_x * 2));
   const int win_h = (std::max<int>)(px(28), content_h);
 
   int x = m_inputPos.left;
@@ -1107,17 +1108,17 @@ void WeaselPanel::_PaintGdiFallback() {
   if (!preedit.empty()) {
     RECT pr = {pad_x, y, w - pad_x, y + line_h};
     ::SetTextColor(mem, RGB(0x0F, 0x17, 0x2A));
-    ::DrawTextW(mem, preedit.c_str(), static_cast<int>(preedit.size()), &pr,
-                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX |
-                    DT_END_ELLIPSIS);
+    ::DrawTextW(
+        mem, preedit.c_str(), static_cast<int>(preedit.size()), &pr,
+        DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
     y += line_h + row_gap;
   }
 
   m_gdi_cand_rects.clear();
-  const size_t cand_count =
-      hide_candidates
-          ? 0
-          : (std::min<size_t>)(m_ctx.cinfo.candies.size(), MAX_CANDIDATES_COUNT);
+  const size_t cand_count = hide_candidates
+                                ? 0
+                                : (std::min<size_t>)(m_ctx.cinfo.candies.size(),
+                                                     MAX_CANDIDATES_COUNT);
   int x = pad_x;
   for (size_t i = 0; i < cand_count && x < w - pad_x; ++i) {
     const std::wstring item = FormatGdiCandidate(m_ctx.cinfo, i);
@@ -1135,9 +1136,9 @@ void WeaselPanel::_PaintGdiFallback() {
       ::SetTextColor(mem, RGB(0x0F, 0x17, 0x2A));
     }
     RECT tr = {ir.left + item_pad_x, ir.top, ir.right - item_pad_x, ir.bottom};
-    ::DrawTextW(mem, item.c_str(), static_cast<int>(item.size()), &tr,
-                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX |
-                    DT_END_ELLIPSIS);
+    ::DrawTextW(
+        mem, item.c_str(), static_cast<int>(item.size()), &tr,
+        DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
     x = ir.right + item_gap;
   }
 

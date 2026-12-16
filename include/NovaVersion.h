@@ -53,7 +53,8 @@ inline Parsed parse(const std::string& raw) {
   size_t from = 0;
   for (;;) {
     const size_t dot = core.find('.', from);
-    const std::string seg = core.substr(from, dot == std::string::npos ? dot : dot - from);
+    const std::string seg =
+        core.substr(from, dot == std::string::npos ? dot : dot - from);
     if (!all_digits(seg)) {
       p.core = digit_runs(raw);
       return p;
@@ -95,7 +96,8 @@ inline Parsed parse(const std::string& raw) {
 // 返回 -1 / 0 / 1。
 inline int compare(const std::string& a, const std::string& b) {
   const Parsed x = parse(a), y = parse(b);
-  const size_t n = x.core.size() > y.core.size() ? x.core.size() : y.core.size();
+  const size_t n =
+      x.core.size() > y.core.size() ? x.core.size() : y.core.size();
   for (size_t i = 0; i < n; ++i) {
     const long long p = i < x.core.size() ? x.core[i] : 0;
     const long long q = i < y.core.size() ? y.core[i] : 0;

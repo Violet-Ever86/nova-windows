@@ -58,7 +58,8 @@ enum : int {
   IDC_OPEN_GITHUB = 184,
   IDC_FUZZY = 190,  // 190…200，顺序同 nova::kFuzzyPairs
   IDC_LAYOUT = 2000,  // 2000 起，每个打法一个单选（个数跟着插件变）
-  IDC_ALGEBRA = 3000,  // 3000…3007：「模糊音」里自定义规则插件的开关（跟着插件变）
+  // 3000…3007：「模糊音」里自定义规则插件的开关（跟着插件变）
+  IDC_ALGEBRA = 3000,
 };
 
 enum Page {
@@ -135,7 +136,8 @@ struct Window {
   HWND algebra_boxes[8] = {};
   HWND algebra_hint = NULL;
   int algebra_y = 0;  // 第一行开关的 y（dip）
-  std::vector<std::string> algebra_ids;  // 现在显示着开关的插件，顺序同 algebra_boxes
+  // 现在显示着开关的插件，顺序同 algebra_boxes
+  std::vector<std::string> algebra_ids;
   bool algebra_more = false;  // 超过 8 个：只列前 4 个，第二行是提示
   HWND inline_candidate = NULL, caps_shift = NULL;
   HWND switch_key = NULL, switch_key_status = NULL;
@@ -309,8 +311,7 @@ void ensure_window_height_dip(int needed_h_dip) {
   if (cur_h_dip >= target_h_dip)
     return;
   RECT wr = {0, 0, g->px(kBaseW), g->px(target_h_dip)};
-  const DWORD style =
-      static_cast<DWORD>(GetWindowLongPtrW(g->hwnd, GWL_STYLE));
+  const DWORD style = static_cast<DWORD>(GetWindowLongPtrW(g->hwnd, GWL_STYLE));
   AdjustWindowRectEx(&wr, style, FALSE, 0);
   SetWindowPos(g->hwnd, NULL, 0, 0, wr.right - wr.left, wr.bottom - wr.top,
                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
@@ -386,10 +387,11 @@ void show_page(int page) {
                  page == kOptionsPage && i < g->algebra_ids.size() ? SW_SHOW
                                                                    : SW_HIDE);
   if (g->algebra_hint)
-    ShowWindow(g->algebra_hint,
-               page == kOptionsPage && (g->algebra_ids.empty() || g->algebra_more)
-                   ? SW_SHOW
-                   : SW_HIDE);
+    ShowWindow(
+        g->algebra_hint,
+        page == kOptionsPage && (g->algebra_ids.empty() || g->algebra_more)
+            ? SW_SHOW
+            : SW_HIDE);
   if (page == kLayoutPage && !g->showing_progress) {
     ShowWindow(g->progress, SW_HIDE);
     for (HWND s : g->stages)
@@ -534,8 +536,9 @@ void rebuild_aux() {
 void sync_algebra() {
   auto list = nova_store::usable(g->plugins, "algebra");
   // 升级时已换成内置开关的模糊音插件不列出（见 nova::fuzzy_superseded）。
-  list.erase(std::remove_if(list.begin(), list.end(),
-                            [](const auto& p) { return nova::fuzzy_superseded(p.id); }),
+  list.erase(std::remove_if(
+                 list.begin(), list.end(),
+                 [](const auto& p) { return nova::fuzzy_superseded(p.id); }),
              list.end());
   g->algebra_ids.clear();
   g->algebra_more = list.size() > std::size(g->algebra_boxes);
@@ -546,8 +549,8 @@ void sync_algebra() {
       continue;
     if (i < shown) {
       SetWindowTextW(b, w(list[i].name).c_str());
-      Button_SetCheck(b, nova_store::is_enabled(list[i]) ? BST_CHECKED
-                                                          : BST_UNCHECKED);
+      Button_SetCheck(
+          b, nova_store::is_enabled(list[i]) ? BST_CHECKED : BST_UNCHECKED);
       g->algebra_ids.push_back(list[i].id);
     }
   }
@@ -1365,17 +1368,17 @@ void build() {
              x, y, wd, 20));
   y += 24;
   {
-    const wchar_t* fuzzy_names[] = {
-        L"z ↔ zh",   L"c ↔ ch",     L"s ↔ sh",     L"an ↔ ang",
-        L"en ↔ eng", L"in ↔ ing",   L"ian ↔ iang", L"uan ↔ uang",
-        L"n ↔ l",    L"f ↔ h",      L"r ↔ l"};
+    const wchar_t* fuzzy_names[] = {L"z ↔ zh",     L"c ↔ ch",     L"s ↔ sh",
+                                    L"an ↔ ang",   L"en ↔ eng",   L"in ↔ ing",
+                                    L"ian ↔ iang", L"uan ↔ uang", L"n ↔ l",
+                                    L"f ↔ h",      L"r ↔ l"};
     static_assert(std::size(fuzzy_names) == std::size(nova::kFuzzyPairs));
     static_assert(std::size(fuzzy_names) == std::size(g->fuzzy));
     const int col = wd / 4;
     for (size_t i = 0; i < std::size(fuzzy_names); ++i) {
       g->fuzzy[i] = add(kOptionsPage, L"BUTTON", fuzzy_names[i],
-                        BS_AUTOCHECKBOX | WS_TABSTOP, x + col * (int)(i % 4),
-                        y, col - 8, 24, IDC_FUZZY + (int)i);
+                        BS_AUTOCHECKBOX | WS_TABSTOP, x + col * (int)(i % 4), y,
+                        col - 8, 24, IDC_FUZZY + (int)i);
       if (i % 4 == 3 || i + 1 == std::size(fuzzy_names))
         y += 26;
     }
@@ -1386,10 +1389,9 @@ void build() {
   {
     const int col = wd / 4;
     for (size_t i = 0; i < std::size(g->algebra_boxes); ++i)
-      g->algebra_boxes[i] =
-          create(L"BUTTON", L"", BS_AUTOCHECKBOX | WS_TABSTOP,
-                 x + col * (int)(i % 4), y + 26 * (int)(i / 4), col - 8, 24,
-                 IDC_ALGEBRA + (int)i);
+      g->algebra_boxes[i] = create(
+          L"BUTTON", L"", BS_AUTOCHECKBOX | WS_TABSTOP, x + col * (int)(i % 4),
+          y + 26 * (int)(i / 4), col - 8, 24, IDC_ALGEBRA + (int)i);
     // 提示的位置由 sync_algebra 摆：没装插件时在第一行，超过 8 个时在第二行。
     g->algebra_hint = mute(create(L"STATIC", L"", SS_LEFT, x, y + 2, wd, 20));
     g->algebra_y = y;
@@ -1553,10 +1555,10 @@ void build() {
   };
   // 测试版的 DisplayVersion 带后缀（1.1.0-beta.2，见 nova/package.sh）。
   const std::wstring installed_ver = read_installed_version();
-  const std::wstring ver =
-      L"版本 " + installed_ver +
-      (installed_ver.find(L'-') != std::wstring::npos ? L"（测试版，Windows x64）"
-                                                      : L"（Windows x64）");
+  const std::wstring ver = L"版本 " + installed_ver +
+                           (installed_ver.find(L'-') != std::wstring::npos
+                                ? L"（测试版，Windows x64）"
+                                : L"（Windows x64）");
   mute(label(kAboutPage, ver.c_str(), x, top + 28, wd, 20));
   label(kAboutPage,
         L"整句盲打，一次打对；偶尔打错，按一两个键就能改。\n"
@@ -1765,8 +1767,7 @@ LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
           g->last_plugins_gen = nova::plugins_gen();
         sync_algebra();
         notify_server();
-      } else if (id >= IDC_FUZZY &&
-                 id < IDC_FUZZY + (int)std::size(g->fuzzy)) {
+      } else if (id >= IDC_FUZZY && id < IDC_FUZZY + (int)std::size(g->fuzzy)) {
         nova::set_fuzzy_pair(nova::kFuzzyPairs[id - IDC_FUZZY].id,
                              Button_GetCheck((HWND)lp) == BST_CHECKED);
         notify_server();
@@ -1889,9 +1890,9 @@ LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
           for (const auto& [c, r] : g->ctrl_rects) {
             if (!IsWindow(c))
               continue;
-            SendMessageW(
-                c, WM_SETFONT,
-                (WPARAM)(g->bold_ctrls.count(c) ? g->bold : g->font), FALSE);
+            SendMessageW(c, WM_SETFONT,
+                         (WPARAM)(g->bold_ctrls.count(c) ? g->bold : g->font),
+                         FALSE);
           }
           if (old_font)
             DeleteObject(old_font);

@@ -245,8 +245,9 @@ inline void migrate_plugins() {
 }
 
 // MARK: 内置模糊音（和 Mac 版 NovaOptions.fuzzyPairs 同名同序）
-// 11 对，各自一个开关，注册表 NovaFuzzy.<对>（DWORD），默认全关。打开的对用逗号连起来
-// 设给会话属性 nova_fuzzy（lua/nova_quanpin.lua 的 fuzzy_groups），全拼、双拼都生效。
+// 11 对，各自一个开关，注册表 NovaFuzzy.<对>（DWORD），默认全关。
+// 打开的对用逗号连起来设给会话属性 nova_fuzzy
+// （lua/nova_quanpin.lua 的 fuzzy_groups），全拼、双拼都生效。
 // 旧的 fuzzy_zcs 这些 Rime 选项照旧固定下发关（见 is_core_toggle）。
 struct FuzzyPair {
   const char* id;
@@ -290,8 +291,10 @@ inline std::string fuzzy_property() {
   return out;
 }
 
-// 迁移时换成内置开关的模糊音插件 id（逗号分隔，存在 NovaFuzzySuperseded）。插件保持开着，
-// 退回 1.0.6.2 时模糊音照旧有；这个版本不再加载它，设置里也不列出。和 Mac 版一样。
+// 迁移时换成内置开关的模糊音插件 id
+// （逗号分隔，存在 NovaFuzzySuperseded）。插件保持开着，
+// 退回 1.0.6.2 时模糊音照旧有；这个版本不再加载它，
+// 设置里也不列出。和 Mac 版一样。
 inline bool fuzzy_superseded(const std::string& id) {
   const std::wstring all = reg_string(L"NovaFuzzySuperseded");
   std::string list;
@@ -320,9 +323,11 @@ inline void add_fuzzy_superseded(const std::string& id) {
   set_reg_string(L"NovaFuzzySuperseded", all);
 }
 
-// 一个 algebra 插件的 rules.tsv 如果每条规则都是内置的某一对（两边不分先后），把这些对写进
-// out 返回 true；有任何一条不是（syllable 规则、不在 11 对里的声母韵母、罚分不是 1）返回 false，
-// 插件照旧按自己的规则生效。和 Mac 版 NovaPluginMigration.builtinFuzzyPairs 一样。
+// 一个 algebra 插件的 rules.tsv 如果每条规则都是内置的某一对
+// （两边不分先后），把这些对写进 out 返回 true；
+// 有任何一条不是（syllable 规则、不在 11 对里的声母韵母、
+// 罚分不是 1）返回 false，插件照旧按自己的规则生效。
+// 和 Mac 版 NovaPluginMigration.builtinFuzzyPairs 一样。
 inline bool builtin_fuzzy_pairs(const std::string& rules,
                                 std::vector<std::string>* out) {
   out->clear();
@@ -344,7 +349,8 @@ inline bool builtin_fuzzy_pairs(const std::string& rules,
     size_t from = 0;
     for (;;) {
       const size_t tab = line.find('\t', from);
-      parts.push_back(line.substr(from, tab == std::string::npos ? tab : tab - from));
+      parts.push_back(
+          line.substr(from, tab == std::string::npos ? tab : tab - from));
       if (tab == std::string::npos)
         break;
       from = tab + 1;
