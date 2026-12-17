@@ -2440,6 +2440,30 @@ inline Plugin make_plugin_from_manifest(
     }
   }
   p.settings = parse_plugin_settings(m);
+  if (p.type == "dict" && m.str("lang") != "en") {
+    bool has_priority = false;
+    for (const auto& s : p.settings) {
+      if (s.key == "priority") {
+        has_priority = true;
+        break;
+      }
+    }
+    if (!has_priority) {
+      PluginSetting ps;
+      ps.key = "priority";
+      ps.type = "select";
+      ps.label = "出词方式";
+      ps.default_value = "auto";
+      ps.hint =
+          "大词库（如萌娘百科）选「备选与补空」避免干扰日常首选，选过一次即由个人记忆提权。";
+      ps.options = {
+          {"auto", "自动（≤1000 词优先，大词库备选）"},
+          {"fallback", "仅作备选与补空（防污染）"},
+          {"boost", "优先出词（小词库 / 术语）"},
+      };
+      p.settings.push_back(std::move(ps));
+    }
+  }
   if (p.type == "model") {
     p.model_arch = m.str("arch", "gpt2");
     p.model_role = (m.str("role") == "reranker") ? "reranker" : "primary";
