@@ -481,7 +481,7 @@ struct HotkeyAction {
 inline const HotkeyPreset kArrowPresets[] = {{"plain", L"← →"},
                                              {"ctrl", L"Ctrl+← →"},
                                              {"shift", L"Shift+← →"}};
-inline const HotkeyPreset kFocusPresets[] = {{"tab", L"Tab / Shift+Tab"},
+inline const HotkeyPreset kFocusPresets[] = {{"tab", L"Tab（只往后）"},
                                              {"plain", L"→ / ←"},
                                              {"ctrl", L"Ctrl+→ / Ctrl+←"},
                                              {"shift", L"Shift+→ / Shift+←"}};

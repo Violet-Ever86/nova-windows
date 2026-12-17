@@ -386,6 +386,14 @@ std::wstring choice_name(const std::wstring& choice) {
     return L"深色";
   if (choice == L"light")
     return L"浅色";
+  if (choice == L"invert")
+    return L"反色";
+  if (choice == L"underline")
+    return L"下划线";
+  if (choice == L"dashed")
+    return L"虚线框";
+  if (choice == L"solid")
+    return L"无虚线";
   return choice;
 }
 
