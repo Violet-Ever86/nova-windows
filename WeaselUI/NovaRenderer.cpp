@@ -74,11 +74,12 @@ struct NovaRenderer::Impl {
   IDWriteFactory* dwrite = nullptr;
   Style style;
   NovaUIStyle ui{};
-  std::wstring face, mono;
-  ComPtr<IDWriteTextFormat> formats[4];
+  std::wstring face, latin, mono;
+  std::map<std::pair<int, int>, ComPtr<IDWriteTextFormat>> formats;
   NovaUIContentHandle* content = nullptr;
   NovaUILayout* layout = nullptr;
   const NovaUILayoutView* view = nullptr;
+  const NovaUIRegions* regions = nullptr;
   const NovaUIContent* source = nullptr;
 
   void ReleaseLayout() {
@@ -89,40 +90,68 @@ struct NovaRenderer::Impl {
     layout = nullptr;
     content = nullptr;
     view = nullptr;
+    regions = nullptr;
     source = nullptr;
   }
 
-  IDWriteTextFormat* Format(NovaUIFont role) {
-    int i = (int)role;
-    if (!formats[i]) {
-      std::wstring f = face;
-      DWRITE_FONT_WEIGHT weight = DWRITE_FONT_WEIGHT_NORMAL;
-      if (role != NOVA_FONT_BODY) {
-        f = mono.empty() ? L"Consolas" : mono;
-        if (role == NOVA_FONT_LABEL)
-          weight = DWRITE_FONT_WEIGHT_MEDIUM;
-      } else if (f.empty()) {
-        f = L"Microsoft YaHei UI";
-      }
-      float size = (float)nova_ui_font_size(role, ui.font_size);
-      HRESULT hr = dwrite->CreateTextFormat(
-          f.c_str(), nullptr, weight, DWRITE_FONT_STYLE_NORMAL,
-          DWRITE_FONT_STRETCH_NORMAL, size, L"zh-cn", &formats[i]);
-      if (FAILED(hr))
-        return nullptr;
-      formats[i]->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+  IDWriteTextFormat* Format(NovaUIFont role, float size) {
+    if (size <= 0.0f)
+      size = (float)nova_ui_font_size(role, ui.font_size);
+    const int size_key = (int)std::lround(size * 100.0f);
+    const auto key = std::make_pair((int)role, size_key);
+    auto it = formats.find(key);
+    if (it != formats.end())
+      return it->second.Get();
+    std::wstring f = face;
+    DWRITE_FONT_WEIGHT weight = DWRITE_FONT_WEIGHT_NORMAL;
+    if (role != NOVA_FONT_BODY) {
+      f = mono.empty() ? L"Consolas" : mono;
+      if (role == NOVA_FONT_LABEL)
+        weight = DWRITE_FONT_WEIGHT_MEDIUM;
+    } else if (f.empty()) {
+      f = L"Microsoft YaHei UI";
     }
-    return formats[i].Get();
+    ComPtr<IDWriteTextFormat> fmt;
+    HRESULT hr = dwrite->CreateTextFormat(
+        f.c_str(), nullptr, weight, DWRITE_FONT_STYLE_NORMAL,
+        DWRITE_FONT_STRETCH_NORMAL, size, L"zh-cn", &fmt);
+    if (FAILED(hr))
+      return nullptr;
+    fmt->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+    auto* raw = fmt.Get();
+    formats.emplace(key, std::move(fmt));
+    return raw;
   }
 
   ComPtr<IDWriteTextLayout> TextLayout(const std::wstring& text,
-                                       NovaUIFont role) {
+                                       NovaUIFont role,
+                                       float size) {
     ComPtr<IDWriteTextLayout> tl;
-    IDWriteTextFormat* fmt = Format(role);
+    IDWriteTextFormat* fmt = Format(role, size);
     if (!fmt)
       return tl;
     dwrite->CreateTextLayout(text.c_str(), (UINT32)text.size(), fmt, 100000.0f,
                              100000.0f, &tl);
+    // Apply font/latin consistently for both measurement and painting.
+    if (tl && role == NOVA_FONT_BODY && !latin.empty() && latin != face) {
+      auto is_latin = [](wchar_t c) {
+        return (c >= L'A' && c <= L'Z') || (c >= L'a' && c <= L'z') ||
+               (c >= L'0' && c <= L'9') ||
+               (c >= 0x00c0 && c <= 0x024f && c != 0x00d7 && c != 0x00f7) ||
+               (c >= 0x1e00 && c <= 0x1eff);
+      };
+      for (UINT32 i = 0; i < text.size();) {
+        if (!is_latin(text[i])) {
+          ++i;
+          continue;
+        }
+        const UINT32 start = i++;
+        while (i < text.size() &&
+               (is_latin(text[i]) || (text[i] >= 0x0300 && text[i] <= 0x036f)))
+          ++i;
+        tl->SetFontFamilyName(latin.c_str(), {start, i - start});
+      }
+    }
     return tl;
   }
 };
@@ -132,7 +161,23 @@ static double MeasureCallback(const char* text, NovaUIFont font, void* user) {
   std::wstring w = ToWide(text);
   if (w.empty())
     return 0;
-  auto tl = impl->TextLayout(w, font);
+  auto tl = impl->TextLayout(w, font, 0.0f);
+  if (!tl)
+    return 0;
+  DWRITE_TEXT_METRICS m{};
+  tl->GetMetrics(&m);
+  return m.widthIncludingTrailingWhitespace;
+}
+
+static double MeasureCallbackV2(const char* text,
+                                NovaUIFont font,
+                                double font_size,
+                                void* user) {
+  auto* impl = static_cast<NovaRenderer::Impl*>(user);
+  std::wstring w = ToWide(text);
+  if (w.empty())
+    return 0;
+  auto tl = impl->TextLayout(w, font, (float)font_size);
   if (!tl)
     return 0;
   DWRITE_TEXT_METRICS m{};
@@ -239,20 +284,21 @@ bool NovaRenderer::BuildContent(IDWriteFactory* dwrite,
   if (!dwrite || !view)
     return false;
   NovaUIStyle ui = UIStyleOf(style);
-  std::wstring face = style.face, mono;
+  std::wstring face = style.face, latin, mono;
   if (style.theme) {
     face = FirstFace(ThemeText(style.theme, "font/face"));
+    latin = FirstFace(ThemeText(style.theme, "font/latin"));
     mono = FirstFace(ThemeText(style.theme, "font/mono"));
   }
-  if (d.dwrite != dwrite || d.face != face || d.mono != mono ||
-      d.ui.font_size != ui.font_size) {
-    for (auto& f : d.formats)
-      f.Reset();
+  if (d.dwrite != dwrite || d.face != face || d.latin != latin ||
+      d.mono != mono || d.ui.font_size != ui.font_size) {
+    d.formats.clear();
   }
   d.dwrite = dwrite;
   d.style = style;
   d.ui = ui;
   d.face = face;
+  d.latin = latin;
   d.mono = mono;
   d.source = view;
   // The letters row is laid out next to word blocks, or alone for a single
@@ -269,14 +315,27 @@ bool NovaRenderer::BuildContent(IDWriteFactory* dwrite,
     nova_ui_layout_free(d.layout);
     d.layout = nullptr;
     d.view = nullptr;
+    d.regions = nullptr;
   }
-  d.layout = nova_ui_layout_create(view, &d.ui, MeasureCallback, &d, max_width,
-                                   upward ? 1 : 0);
+  if (style.theme) {
+    NovaUILayoutOptions opt{};
+    opt.linear = style.linear ? 1 : 0;
+    opt.show_share = style.show_share ? 1 : 0;
+    opt.max_width = max_width;
+    opt.upward = upward ? 1 : 0;
+    opt.font_scale = 96.0 / 72.0;  // theme points -> logical DIPs
+    d.layout = nova_ui_layout_create_v2(view, style.theme.get(), &opt,
+                                        MeasureCallbackV2, &d);
+  } else {
+    d.layout = nova_ui_layout_create(view, &d.ui, MeasureCallback, &d,
+                                     max_width, upward ? 1 : 0);
+  }
   if (!d.layout) {
     Reset();
     return false;
   }
   d.view = nova_ui_layout_view(d.layout);
+  d.regions = nova_ui_layout_regions(d.layout);
   width_ = d.view->width;
   height_ = d.view->height;
   return true;
@@ -309,7 +368,12 @@ void NovaRenderer::Paint(ID2D1RenderTarget* rt, float scale, int hover) const {
       rt->FillRectangle(r, brush.Get());
   };
 
-  if (v.card) {
+  if (d.regions && d.regions->has_backdrop) {
+    NovaUIBox card = {d.regions->backdrop_rect,
+                      nova_ui_style_corner_radius(&d.ui),
+                      NOVA_COLOR_CARD};
+    fill(card, NOVA_COLOR_CARD);
+  } else if (v.card) {
     NovaUIBox card = {{0, 0, v.width, v.height},
                       nova_ui_style_corner_radius(&d.ui),
                       NOVA_COLOR_CARD};
@@ -374,7 +438,7 @@ void NovaRenderer::Paint(ID2D1RenderTarget* rt, float scale, int hover) const {
     std::wstring w = ToWide(r.text);
     if (w.empty())
       continue;
-    auto tl = dm.TextLayout(w, r.font);
+    auto tl = dm.TextLayout(w, r.font, (float)r.font_size);
     if (!tl)
       continue;
     brush->SetColor(ColorOf(theme, r.color));
