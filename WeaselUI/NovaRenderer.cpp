@@ -248,6 +248,11 @@ bool NovaRenderer::Build(IDWriteFactory* dwrite,
   const std::string pending_prefix = ToUtf8(nv.pending_prefix);
   in.prop_pending_prefix = pending_prefix.c_str();
 #endif
+#ifdef NOVA_UI_HAS_ALT_LABEL_START
+  const std::string alt_label_start = ToUtf8(nv.alt_label_start);
+  in.prop_alt_label_start =
+      alt_label_start.empty() ? nullptr : alt_label_start.c_str();
+#endif
   in.page_no = ci.currentPage;
   in.highlighted = ci.highlighted;
   in.num_candidates = (int)count;
