@@ -1551,7 +1551,7 @@ void RimeWithWeaselHandler::_UpdateUI(WeaselSessionId ipc_id) {
       if (weasel_status.composing) {
         _GetContext(weasel_context, session_id);
         if (!m_nova_missing_blocks.empty() && !nova::missing_glyph_notified()) {
-          bool hit = HasCodepointInMissingBlocks(weasel_context.nova_tree,
+          bool hit = HasCodepointInMissingBlocks(weasel_context.nova.tree,
                                                  m_nova_missing_blocks);
           if (!hit) {
             for (const auto& c : weasel_context.cinfo.candies) {

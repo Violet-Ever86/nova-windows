@@ -16,6 +16,7 @@
 //   clang++ -std=c++17 nova/tests/plugins/novaplugin_check.cpp -Iinclude
 // 字符串一律 UTF-8。
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
