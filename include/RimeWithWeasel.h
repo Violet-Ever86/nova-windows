@@ -102,6 +102,9 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
   // NovaOptions.h）。 菜单命令可能在服务的消息线程上，不直接碰 Rime
   // 会话：只做记号，下一次按键时再设给所有会话。
   void NovaOptionsChanged() { m_nova_dirty = true; }
+  void SetMissingGlyphCallback(std::function<void()> cb) {
+    m_on_missing_glyph = std::move(cb);
+  }
 
  private:
   void _Setup();
@@ -191,6 +194,8 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
   std::string m_nova_keymap_dirs;
   std::string m_nova_algebra_dirs;
   std::string m_nova_punct_dirs;
+  std::string m_nova_missing_blocks;
+  std::function<void()> m_on_missing_glyph;
   std::string m_nova_lm_model;
   std::string m_nova_lm_tau;
   std::string m_nova_lm_repick_tau;

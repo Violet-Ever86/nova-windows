@@ -777,6 +777,12 @@ inline const std::set<std::string>& model_only_extensions() {
   return v;
 }
 
+// 只有字体插件可以带这些扩展名。
+inline const std::set<std::string>& font_only_extensions() {
+  static const std::set<std::string> v = {"ttf", "otf", "ttc"};
+  return v;
+}
+
 // 打包工具顺手带进来的，忽略。
 inline bool ignored_name(const std::string& name) {
   return name == ".DS_Store" || name == "__MACOSX";
@@ -897,11 +903,11 @@ struct Check {
     const std::string type = m.str("type");
     static const std::unordered_set<std::string> kTypes = {
         "shuangpin", "aux",  "table",   "dict",  "theme", "keymap",
-        "phrase",    "hook", "algebra", "model", "punct"};
+        "phrase",    "hook", "algebra", "model", "punct", "font"};
     if (!kTypes.count(type)) {
       errors.push_back(
           u8"type 只能是 shuangpin | aux | table | dict | theme | keymap | "
-          u8"phrase | hook | algebra | model | punct");
+          u8"phrase | hook | algebra | model | punct | font");
     } else {
       static const std::unordered_set<std::string> kCommonKeys = {
           "id",       "type",        "name",        "version",  "author",
@@ -923,6 +929,7 @@ struct Check {
                {"arch", "role", "tokenizer", "context", "tau", "repick_tau",
                 "reranker_weight", "eval", "charmap", "rare"}},
               {"punct", {}},
+              {"font", {"families"}},
           };
       const auto& extra = kTypeKeys.at(type);
       for (const auto& k : m.keys) {
@@ -1074,6 +1081,8 @@ struct Check {
         check_model(it->second);
       else if (type == "punct")
         check_punct(it->second);
+    } else if (type == "font") {
+      check_font(files);
     }
   }
 
@@ -1097,6 +1106,8 @@ struct Check {
         errors.push_back(name + u8"：插件只能带数据，不能带脚本或可执行文件");
       else if (model_only_extensions().count(ext) && type != "model")
         errors.push_back(name + u8"：只有模型插件可以带 ." + ext + u8" 文件");
+      else if (font_only_extensions().count(ext) && type != "font")
+        errors.push_back(name + u8"：只有字体插件可以带 ." + ext + u8" 文件");
       else if (hash != listed.end()) {
         std::string actual;
         if (precomputed_hashes) {
@@ -1938,6 +1949,46 @@ struct Check {
     }
   }
 
+  void check_font(const Files& files) {
+    int font_count = 0;
+    for (const auto& kv : files) {
+      const std::string& name = kv.first;
+      const std::string& data = kv.second;
+      const std::string ext = lower(path_extension(name));
+      if (font_only_extensions().count(ext)) {
+        ++font_count;
+        if (data.empty()) {
+          errors.push_back(name + u8" 为空");
+        } else if (data.size() < 4) {
+          errors.push_back(name + u8" 不是有效的字体文件");
+        } else {
+          const unsigned char b0 = static_cast<unsigned char>(data[0]);
+          const unsigned char b1 = static_cast<unsigned char>(data[1]);
+          const unsigned char b2 = static_cast<unsigned char>(data[2]);
+          const unsigned char b3 = static_cast<unsigned char>(data[3]);
+          bool ok = false;
+          if (ext == "ttc") {
+            ok = (b0 == 't' && b1 == 't' && b2 == 'c' && b3 == 'f');
+          } else {
+            ok = (b0 == 0x00 && b1 == 0x01 && b2 == 0x00 && b3 == 0x00) ||
+                 (b0 == 'O' && b1 == 'T' && b2 == 'T' && b3 == 'O') ||
+                 (b0 == 't' && b1 == 'r' && b2 == 'u' && b3 == 'e');
+          }
+          if (!ok)
+            errors.push_back(name + u8" 不是有效的字体文件");
+        }
+      } else if (name != "README.md" && name != "LICENSE" &&
+                 name != "LICENSE.txt") {
+        errors.push_back(
+            name +
+            u8"：font 插件只能包含字体文件（.ttf / .otf / .ttc）、README.md 或 LICENSE");
+      }
+    }
+    if (font_count == 0)
+      errors.push_back(
+          u8"font 插件至少要有一个字体文件（.ttf / .otf / .ttc）");
+  }
+
   void check_punct(const std::string& data) {
     const size_t before = errors.size();
     const auto lines = text_lines(data, "symbols.yaml", &errors);
@@ -2766,7 +2817,8 @@ inline Folder read_folder(const fs::path& dir) {
                            u8"：插件里只能有普通文件，不能有文件夹或链接");
       continue;
     }
-    if (name == "model.gguf") {
+    const std::string ext = lower(path_extension(name));
+    if (name == "model.gguf" || font_only_extensions().count(ext)) {
       std::error_code fec;
       const auto fsz = fs::file_size(e.second, fec);
       if (!fec && fsz > 1024 * 1024) {

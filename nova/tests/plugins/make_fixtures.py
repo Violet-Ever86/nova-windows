@@ -225,6 +225,15 @@ make("punct-empty", base_m("punct-empty", "punct"), {"symbols.yaml": "# empty\n"
 make("punct-bad-key", base_m("punct-bad-key", "punct"), {"symbols.yaml": "name: bad\npen: 'x'\n"})
 make("punct-ou-bad", base_m("punct-ou-bad", "punct"), {"symbols.yaml": "'/open': 'x'\n'/uu': 'y'\n"})
 
+# font (valid otf/ttf/ttc, bad magic, empty, no font files, extra bad file, font in non-font plugin)
+make("font-ok", base_m("font-ok", "font", "families: [PlangothicP1-Regular, PlangothicP2-Regular]\n"),
+     {"PlangothicP1.otf": b"OTTO\x00\x0c\x00\x00", "PlangothicP2.ttf": b"\x00\x01\x00\x00\x00\x0c", "Pack.ttc": b"ttcf\x00\x01\x00\x00", "README.md": "# Font\n"})
+make("font-bad-magic", base_m("font-bad-magic", "font"), {"Fake.otf": b"NOTAFONT"})
+make("font-empty", base_m("font-empty", "font"), {"Empty.ttf": b""})
+make("font-no-files", base_m("font-no-files", "font"), {"README.md": "# Only readme\n"})
+make("font-bad-ext", base_m("font-bad-ext", "font"), {"Good.otf": b"OTTO\x00\x00", "extra.txt": "nope\n"})
+make("non-font-with-otf", base_m("non-font-with-otf", "phrase"), {"phrases.tsv": "星语\txy\n", "Sneaky.otf": b"OTTO\x00\x00"})
+
 # Cross-validator edge cases (api_version, priority, whitespace, capabilities, lang)
 make("edge-api-leading-zero", hk("edge-api-leading-zero", "api_version: 01\n"), {"hook.lua": "return {}\n"})
 make("edge-priority-huge", hk("edge-priority-huge", "priority: 99999999999999999999\n"), {"hook.lua": "return {}\n"})

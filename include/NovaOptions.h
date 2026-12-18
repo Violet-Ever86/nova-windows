@@ -221,6 +221,14 @@ inline void bump_plugins_gen() {
   set_reg_dword(L"NovaPluginsGen", plugins_gen() + 1);
 }
 
+inline bool missing_glyph_notified() {
+  return reg_dword(L"NovaMissingGlyphNotified", 0) != 0;
+}
+
+inline void set_missing_glyph_notified() {
+  set_reg_dword(L"NovaMissingGlyphNotified", 1);
+}
+
 // 升级迁移（和 Mac 版 NovaPluginMigration
 // 一样），两步各做一次，做完各记一个标记：
 //   1. NovaAux 的 zrm flypy moqi 换成 aux-zrm aux-flypy

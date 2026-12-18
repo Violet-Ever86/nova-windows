@@ -46,6 +46,11 @@ WeaselServerApp::WeaselServerApp()
   // m_handler.reset(new RimeWithWeaselHandler(&m_ui));
   LOG(INFO) << "WeaselServerApp constructed";
   m_server.SetRequestHandler(m_handler.get());
+  m_handler->SetMissingGlyphCallback([this] {
+    tray_icon.ShowBalloon(
+        L"本机缺少 CJK 扩展区字体。请在插件中心安装「遍黑体」等扩展字体，即可正常显示与上屏。",
+        L"Nova 星语：部分生僻字无法显示", NIIF_INFO);
+  });
   SetupMenuHandlers();
 }
 

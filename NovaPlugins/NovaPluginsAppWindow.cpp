@@ -80,6 +80,8 @@ constexpr CategorySpec kCategories[] = {
     {"keymap", L"按键映射"},
     {"model", L"语言模型"},
     {"theme", L"外观主题"},
+    {"punct", L"符号标点"},
+    {"font", L"扩展字体"},
 };
 
 struct SettingCtrl {
@@ -281,7 +283,138 @@ std::wstring w(const std::string& s) {
   return u8tow(s);
 }
 
+void sync_installed_fonts() {
+  if (!g)
+    return;
+  wchar_t local_app[MAX_PATH] = {};
+  if (FAILED(SHGetFolderPathW(NULL, CSIDL_LOCAL_APPDATA, NULL, 0, local_app)))
+    return;
+  const std::filesystem::path fonts_dir =
+      std::filesystem::path(local_app) / L"Microsoft" / L"Windows" / L"Fonts";
+  const std::filesystem::path state_dir = WeaselUserDataPath() / L"plugin_data";
+  const std::filesystem::path record_file =
+      state_dir / L"nova_installed_fonts.txt";
+
+  std::map<std::string, std::filesystem::path> desired;
+  for (const auto& p : g->plugins) {
+    if (p.type != "font" || !p.usable() || !nova::plugin_enabled(w(p.id), p.builtin))
+      continue;
+    std::error_code ec;
+    for (std::filesystem::directory_iterator it(p.dir, ec), end; !ec && it != end;
+         it.increment(ec)) {
+      if (!it->is_regular_file(ec))
+        continue;
+      const std::string name = np::u8name(it->path());
+      const std::string ext = np::lower(np::path_extension(name));
+      if (np::font_only_extensions().count(ext))
+        desired[name] = it->path();
+    }
+  }
+
+  std::set<std::string> previous;
+  {
+    std::string raw;
+    if (np::read_file(record_file, &raw)) {
+      size_t pos = 0;
+      while (pos < raw.size()) {
+        size_t nl = raw.find('\n', pos);
+        if (nl == std::string::npos)
+          nl = raw.size();
+        std::string line = raw.substr(pos, nl - pos);
+        if (!line.empty() && line.back() == '\r')
+          line.pop_back();
+        if (!line.empty())
+          previous.insert(line);
+        pos = nl + 1;
+      }
+    }
+  }
+  if (desired.empty() && previous.empty())
+    return;
+
+  std::error_code ec;
+  std::filesystem::create_directories(fonts_dir, ec);
+  std::filesystem::create_directories(state_dir, ec);
+
+  HKEY hkey = NULL;
+  const bool reg_ok =
+      (RegCreateKeyExW(
+           HKEY_CURRENT_USER,
+           L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Fonts", 0, NULL,
+           0, KEY_SET_VALUE, NULL, &hkey, NULL) == ERROR_SUCCESS);
+
+  bool changed = false;
+  for (const auto& old_name : previous) {
+    if (desired.count(old_name))
+      continue;
+    const auto dst = fonts_dir / w(old_name);
+    const std::wstring reg_val = L"Nova " + w(old_name);
+    if (reg_ok)
+      RegDeleteValueW(hkey, reg_val.c_str());
+    RemoveFontResourceW(dst.c_str());
+    std::filesystem::remove(dst, ec);
+    changed = true;
+  }
+
+  std::set<std::string> owned;
+  for (const auto& kv : desired) {
+    const auto dst = fonts_dir / w(kv.first);
+    const std::wstring reg_val = L"Nova " + w(kv.first);
+    const bool was_owned = previous.count(kv.first) > 0;
+    const bool exists = std::filesystem::exists(dst, ec);
+    if (was_owned) {
+      if (!exists) {
+        std::filesystem::copy_file(kv.second, dst, ec);
+        if (!ec) {
+          AddFontResourceW(dst.c_str());
+          if (reg_ok) {
+            const std::wstring dst_s = dst.wstring();
+            RegSetValueExW(
+                hkey, reg_val.c_str(), 0, REG_SZ,
+                reinterpret_cast<const BYTE*>(dst_s.c_str()),
+                static_cast<DWORD>((dst_s.size() + 1) * sizeof(wchar_t)));
+          }
+          changed = true;
+        }
+      }
+      owned.insert(kv.first);
+    } else if (!exists) {
+      std::filesystem::copy_file(kv.second, dst, ec);
+      if (!ec) {
+        AddFontResourceW(dst.c_str());
+        if (reg_ok) {
+          const std::wstring dst_s = dst.wstring();
+          RegSetValueExW(
+              hkey, reg_val.c_str(), 0, REG_SZ,
+              reinterpret_cast<const BYTE*>(dst_s.c_str()),
+              static_cast<DWORD>((dst_s.size() + 1) * sizeof(wchar_t)));
+        }
+        owned.insert(kv.first);
+        changed = true;
+      }
+    }
+  }
+  if (reg_ok)
+    RegCloseKey(hkey);
+
+  std::string out;
+  for (const auto& name : owned) {
+    out += name;
+    out += '\n';
+  }
+  {
+    std::ofstream f(record_file, std::ios::binary | std::ios::trunc);
+    if (f)
+      f.write(out.data(), static_cast<std::streamsize>(out.size()));
+  }
+  if (changed) {
+    SendMessageTimeoutW(HWND_BROADCAST, WM_FONTCHANGE, 0, 0, SMTO_ABORTIFHUNG,
+                        500, nullptr);
+  }
+}
+
 void notify_server() {
+  sync_installed_fonts();
   weasel::Client client;
   if (client.Connect())
     client.TrayCommand(ID_NOVA_OPTIONS_CHANGED);
@@ -363,6 +496,10 @@ std::string installed_type_label(const std::string& type) {
     return u8"语言模型";
   if (type == "theme")
     return u8"外观主题";
+  if (type == "punct")
+    return u8"符号标点";
+  if (type == "font")
+    return u8"扩展字体";
   return type;
 }
 
@@ -2796,7 +2933,9 @@ bool forward_import_to_existing(const std::wstring& path) {
 
 namespace nova_plugins_app {
 
-int RunApp(const std::wstring& initial_import_path) {
+int RunApp(const std::wstring& initial_import_path,
+           const std::string& initial_tab,
+           const std::string& initial_category) {
   HANDLE mutex = CreateMutexW(NULL, TRUE, kMutexName);
   if (!mutex)
     return 1;
@@ -2875,6 +3014,19 @@ int RunApp(const std::wstring& initial_import_path) {
   }
 
   build_controls();
+  if (initial_tab == "market") {
+    g->mode = ViewMode::kMarket;
+    update_mode_buttons();
+  }
+  if (!initial_category.empty()) {
+    for (size_t i = 0; i < std::size(kCategories); ++i) {
+      if (initial_category == kCategories[i].type) {
+        ComboBox_SetCurSel(g->category_combo, static_cast<int>(i));
+        break;
+      }
+    }
+    rebuild_list(false);
+  }
   ShowWindow(g->hwnd, SW_SHOW);
   SetForegroundWindow(g->hwnd);
 

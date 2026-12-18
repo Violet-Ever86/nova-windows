@@ -15,6 +15,8 @@
 #include <NovaOptions.h>
 #include <NovaPlugins.h>
 #include <NovaWireCodec.h>
+#include <dwrite_2.h>
+#include <wrl/client.h>
 
 #define TRANSPARENT_COLOR 0x00000000
 
@@ -99,6 +101,7 @@ static bool FillNovaData(RimeSessionId session_id, NovaData& nova) {
   nova.has_raw = NovaProperty(session_id, "nova_qp_raw", 4096, nova.qp_raw);
   nova.has_map = NovaProperty(session_id, "nova_qp_map", 16384, nova.qp_map);
   nova.has_caret = NovaProperty(session_id, "nova_qp_caret", 64, nova.qp_caret);
+  NovaProperty(session_id, "nova_alt_label_start", 16, nova.alt_label_start);
   std::wstring idle_str;
   if (NovaProperty(session_id, "nova_idle_ms", 32, idle_str) &&
       !idle_str.empty())
@@ -957,6 +960,8 @@ void RimeWithWeaselHandler::_ApplyNovaOptions(RimeSessionId session_id) {
                          m_nova_algebra_dirs.c_str());
   rime_api->set_property(session_id, "nova_fuzzy",
                          nova::fuzzy_property().c_str());
+  rime_api->set_property(session_id, "nova_missing_blocks",
+                         m_nova_missing_blocks.c_str());
   rime_api->set_property(session_id, "nova_punct_dirs",
                          m_nova_punct_dirs.c_str());
   rime_api->set_property(session_id, "nova_lm_model", m_nova_lm_model.c_str());
@@ -990,6 +995,174 @@ void RimeWithWeaselHandler::_ApplyNovaOptions(RimeSessionId session_id) {
 
 // lua 用 io.open 读插件，Windows
 // 上它按系统代码页解释路径：路径里有中文（用户名）时换成 8.3 短路径。
+// 探测本机 DirectWrite 是否缺少 CJK 扩展区（A–I）字形，返回逗号分隔的缺失区号（如 "C,D,E,F,H,I"）。
+// 通过动态加载 dwrite.dll 调用 IDWriteFactory2::GetSystemFontFallback，不增加额外链接依赖。
+struct NovaProbeTextSource : public IDWriteTextAnalysisSource {
+  std::wstring text;
+  explicit NovaProbeTextSource(std::wstring t) : text(std::move(t)) {}
+  HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
+    if (!ppv)
+      return E_POINTER;
+    if (riid == __uuidof(IUnknown) ||
+        riid == __uuidof(IDWriteTextAnalysisSource)) {
+      *ppv = static_cast<IDWriteTextAnalysisSource*>(this);
+      return S_OK;
+    }
+    *ppv = nullptr;
+    return E_NOINTERFACE;
+  }
+  ULONG STDMETHODCALLTYPE AddRef() override { return 1; }
+  ULONG STDMETHODCALLTYPE Release() override { return 1; }
+  HRESULT STDMETHODCALLTYPE GetTextAtPosition(UINT32 pos,
+                                              const WCHAR** out,
+                                              UINT32* len) override {
+    if (pos >= text.size()) {
+      *out = nullptr;
+      *len = 0;
+      return S_OK;
+    }
+    *out = text.c_str() + pos;
+    *len = static_cast<UINT32>(text.size() - pos);
+    return S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE GetTextBeforePosition(UINT32 pos,
+                                                  const WCHAR** out,
+                                                  UINT32* len) override {
+    if (pos == 0 || pos > text.size()) {
+      *out = nullptr;
+      *len = 0;
+      return S_OK;
+    }
+    *out = text.c_str();
+    *len = pos;
+    return S_OK;
+  }
+  DWRITE_READING_DIRECTION STDMETHODCALLTYPE
+  GetParagraphReadingDirection() override {
+    return DWRITE_READING_DIRECTION_LEFT_TO_RIGHT;
+  }
+  HRESULT STDMETHODCALLTYPE GetLocaleName(UINT32 pos,
+                                          UINT32* len,
+                                          const WCHAR** locale) override {
+    *len = static_cast<UINT32>(text.size() - pos);
+    *locale = L"zh-CN";
+    return S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE GetNumberSubstitution(
+      UINT32 pos,
+      UINT32* len,
+      IDWriteNumberSubstitution** sub) override {
+    *len = static_cast<UINT32>(text.size() - pos);
+    *sub = nullptr;
+    return S_OK;
+  }
+};
+
+static std::string ProbeMissingCJKBlocks() {
+  HMODULE mod = ::LoadLibraryW(L"dwrite.dll");
+  if (!mod)
+    return "";
+  using DWriteCreateFactoryFn =
+      HRESULT(WINAPI*)(DWRITE_FACTORY_TYPE, REFIID, IUnknown**);
+  auto create_fn = reinterpret_cast<DWriteCreateFactoryFn>(
+      ::GetProcAddress(mod, "DWriteCreateFactory"));
+  if (!create_fn) {
+    ::FreeLibrary(mod);
+    return "";
+  }
+  Microsoft::WRL::ComPtr<IDWriteFactory2> factory;
+  if (FAILED(create_fn(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory2),
+                       reinterpret_cast<IUnknown**>(factory.GetAddressOf()))) ||
+      !factory) {
+    ::FreeLibrary(mod);
+    return "";
+  }
+  Microsoft::WRL::ComPtr<IDWriteFontFallback> fallback;
+  Microsoft::WRL::ComPtr<IDWriteFontCollection> sys_fonts;
+  if (FAILED(factory->GetSystemFontFallback(&fallback)) || !fallback ||
+      FAILED(factory->GetSystemFontCollection(&sys_fonts)) || !sys_fonts) {
+    ::FreeLibrary(mod);
+    return "";
+  }
+  struct Probe {
+    const char* block;
+    uint32_t cp;
+  };
+  static constexpr Probe kProbes[] = {
+      {"A", 0x3400},  {"B", 0x20974}, {"C", 0x2A7F2},
+      {"D", 0x2B740}, {"E", 0x2B820}, {"F", 0x2CEB0},
+      {"I", 0x2EBF0}, {"G", 0x30000}, {"H", 0x31350},
+  };
+  std::string out;
+  for (const auto& p : kProbes) {
+    std::wstring s;
+    if (p.cp <= 0xFFFF) {
+      s.push_back(static_cast<wchar_t>(p.cp));
+    } else {
+      const uint32_t v = p.cp - 0x10000;
+      s.push_back(static_cast<wchar_t>(0xD800 + (v >> 10)));
+      s.push_back(static_cast<wchar_t>(0xDC00 + (v & 0x3FF)));
+    }
+    NovaProbeTextSource src(s);
+    UINT32 mapped_len = 0;
+    FLOAT scale = 1.0f;
+    Microsoft::WRL::ComPtr<IDWriteFont> font;
+    bool ok = false;
+    if (SUCCEEDED(fallback->MapCharacters(
+            &src, 0, static_cast<UINT32>(s.size()), sys_fonts.Get(),
+            L"Microsoft YaHei", DWRITE_FONT_WEIGHT_REGULAR,
+            DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, &mapped_len,
+            &font, &scale)) &&
+        font && mapped_len > 0) {
+      BOOL exists = FALSE;
+      if (SUCCEEDED(font->HasCharacter(p.cp, &exists)) && exists)
+        ok = true;
+    }
+    if (!ok) {
+      if (!out.empty())
+        out += ',';
+      out += p.block;
+    }
+  }
+  factory.Reset();
+  fallback.Reset();
+  sys_fonts.Reset();
+  ::FreeLibrary(mod);
+  return out;
+}
+
+static bool HasCodepointInMissingBlocks(const std::wstring& s,
+                                        const std::string& missing_blocks) {
+  if (missing_blocks.empty() || s.empty())
+    return false;
+  for (size_t i = 0; i < s.size(); ++i) {
+    uint32_t cp = s[i];
+    if (cp >= 0xD800 && cp <= 0xDBFF && i + 1 < s.size()) {
+      const uint32_t lo = s[i + 1];
+      if (lo >= 0xDC00 && lo <= 0xDFFF) {
+        cp = 0x10000 + (((cp - 0xD800) << 10) | (lo - 0xDC00));
+        ++i;
+      }
+    }
+    char blk = 0;
+    if (cp >= 0x20000) {
+      if (cp <= 0x2A6DF) blk = 'B';
+      else if (cp <= 0x2B73F) blk = 'C';
+      else if (cp <= 0x2B81F) blk = 'D';
+      else if (cp <= 0x2CEAF) blk = 'E';
+      else if (cp <= 0x2EBEF) blk = 'F';
+      else if (cp <= 0x2EE5F) blk = 'I';
+      else if (cp >= 0x30000 && cp <= 0x3134F) blk = 'G';
+      else if (cp >= 0x31350 && cp <= 0x323AF) blk = 'H';
+    } else if (cp >= 0x3400 && cp <= 0x4DBF) {
+      blk = 'A';
+    }
+    if (blk && missing_blocks.find(blk) != std::string::npos)
+      return true;
+  }
+  return false;
+}
+
 static std::string NovaLuaPath(const std::filesystem::path& dir) {
   std::wstring w = dir.wstring();
   bool ascii = true;
@@ -1020,6 +1193,7 @@ void RimeWithWeaselHandler::_NovaResolveLayout() {
   m_nova_keymap_dirs.clear();
   m_nova_algebra_dirs.clear();
   m_nova_punct_dirs.clear();
+  m_nova_missing_blocks = ProbeMissingCJKBlocks();
   m_nova_lm_model.clear();
   m_nova_lm_tau.clear();
   m_nova_lm_repick_tau.clear();
@@ -1367,6 +1541,23 @@ void RimeWithWeaselHandler::_UpdateUI(WeaselSessionId ipc_id) {
     if (session_status.oop_ui) {
       if (weasel_status.composing) {
         _GetContext(weasel_context, session_id);
+        if (!m_nova_missing_blocks.empty() && !nova::missing_glyph_notified()) {
+          bool hit = HasCodepointInMissingBlocks(weasel_context.nova_tree,
+                                                 m_nova_missing_blocks);
+          if (!hit) {
+            for (const auto& c : weasel_context.cinfo.candies) {
+              if (HasCodepointInMissingBlocks(c.str, m_nova_missing_blocks)) {
+                hit = true;
+                break;
+              }
+            }
+          }
+          if (hit) {
+            nova::set_missing_glyph_notified();
+            if (m_on_missing_glyph)
+              m_on_missing_glyph();
+          }
+        }
         ServerUiSnapshot snap;
         snap.ctx = std::move(weasel_context);
         snap.status = weasel_status;
@@ -1815,6 +2006,10 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
         if (!nova.pending_prefix.empty())
           body.append(L"ctx.nova.pending_prefix=")
               .append(escape_string(nova.pending_prefix))
+              .append(L"\n");
+        if (!nova.alt_label_start.empty())
+          body.append(L"ctx.nova.alt_label_start=")
+              .append(escape_string(nova.alt_label_start))
               .append(L"\n");
         if (nova.has_caret)
           body.append(L"ctx.nova.qp_caret=")
