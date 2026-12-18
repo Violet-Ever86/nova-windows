@@ -370,8 +370,7 @@ void NovaRenderer::Paint(ID2D1RenderTarget* rt, float scale, int hover) const {
 
   if (d.regions && d.regions->has_backdrop) {
     NovaUIBox card = {d.regions->backdrop_rect,
-                      nova_ui_style_corner_radius(&d.ui),
-                      NOVA_COLOR_CARD};
+                      nova_ui_style_corner_radius(&d.ui), NOVA_COLOR_CARD};
     fill(card, NOVA_COLOR_CARD);
   } else if (v.card) {
     NovaUIBox card = {{0, 0, v.width, v.height},

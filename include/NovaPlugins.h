@@ -1508,10 +1508,7 @@ struct Check {
     return true;
   }
 
-  static bool parse_skin_int(const std::string& raw,
-                             int lo,
-                             int hi,
-                             int* out) {
+  static bool parse_skin_int(const std::string& raw, int lo, int hi, int* out) {
     const std::string s = detail::scalar(raw);
     if (s.empty())
       return false;
@@ -1585,7 +1582,7 @@ struct Check {
     static constexpr uint64_t kSkinMaxPngPixels = 4194304;
     static constexpr size_t kSkinMaxDecorations = 16;
     static const std::unordered_set<std::string> kDecoKeys = {
-        "image", "side",    "mode",  "layer", "width", "x",
+        "image", "side",    "mode",    "layer", "width", "x",
         "y",     "opacity", "spacing", "count", "avoid"};
     static const std::unordered_set<std::string> kSides = {"left", "right",
                                                            "top", "bottom"};
@@ -1815,7 +1812,8 @@ struct Check {
       const uint64_t eff_w = item.second > 0 ? item.second : iw;
       if (eff_w > 512 || eff_w * ih > 512 * iw) {
         if (!deco_dim_err) {
-          errors.push_back(u8"skin.yaml 的 decorations 渲染尺寸不能超过 512 像素");
+          errors.push_back(
+              u8"skin.yaml 的 decorations 渲染尺寸不能超过 512 像素");
           deco_dim_err = true;
         }
       }
@@ -1842,7 +1840,7 @@ struct Check {
     if (errors.size() > before)
       return;
     static const std::unordered_set<std::string> kTop = {
-        "version", "name",  "author", "appearance", "font",
+        "version", "name",   "author", "appearance", "font",
         "shape",   "layout", "style",  "colors"};
     static const std::unordered_map<std::string,
                                     std::unordered_set<std::string>>
@@ -1979,14 +1977,13 @@ struct Check {
         }
       } else if (name != "README.md" && name != "LICENSE" &&
                  name != "LICENSE.txt") {
-        errors.push_back(
-            name +
-            u8"：font 插件只能包含字体文件（.ttf / .otf / .ttc）、README.md 或 LICENSE");
+        errors.push_back(name +
+                         u8"：font 插件只能包含字体文件（.ttf / .otf / "
+                         u8".ttc）、README.md 或 LICENSE");
       }
     }
     if (font_count == 0)
-      errors.push_back(
-          u8"font 插件至少要有一个字体文件（.ttf / .otf / .ttc）");
+      errors.push_back(u8"font 插件至少要有一个字体文件（.ttf / .otf / .ttc）");
   }
 
   void check_punct(const std::string& data) {
@@ -2903,7 +2900,8 @@ inline Plugin make_plugin_from_manifest(
       ps.label = "出词方式";
       ps.default_value = "auto";
       ps.hint =
-          "大词库（如萌娘百科）选「备选与补空」避免干扰日常首选，选过一次即由个人记忆提权。";
+          "大词库（如萌娘百科）选「备选与补空」避免干扰日常首选，选过一次即由个"
+          "人记忆提权。";
       ps.options = {
           {"auto", "自动（≤1000 词优先，大词库备选）"},
           {"fallback", "仅作备选与补空（防污染）"},
