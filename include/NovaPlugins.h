@@ -2898,27 +2898,22 @@ inline Plugin make_plugin_from_manifest(
   }
   p.settings = parse_plugin_settings(m);
   if (p.type == "dict" && m.str("lang") != "en") {
-    bool has_priority = false;
+    bool has_boost = false;
     for (const auto& s : p.settings) {
-      if (s.key == "priority") {
-        has_priority = true;
+      if (s.key == "boost") {
+        has_boost = true;
         break;
       }
     }
-    if (!has_priority) {
+    if (!has_boost) {
       PluginSetting ps;
-      ps.key = "priority";
-      ps.type = "select";
-      ps.label = "出词方式";
-      ps.default_value = "auto";
+      ps.key = "boost";
+      ps.type = "bool";
+      ps.label = "优先出词";
+      ps.default_value = "false";
       ps.hint =
-          "大词库（如萌娘百科）选「备选与补空」避免干扰日常首选，选过一次即由个"
-          "人记忆提权。";
-      ps.options = {
-          {"auto", "自动（≤1000 词优先，大词库备选）"},
-          {"fallback", "仅作备选与补空（防污染）"},
-          {"boost", "优先出词（小词库 / 术语）"},
-      };
+          "默认仅作备选（不抢日常首选），手选一次即由当前 App "
+          "记忆提权；仅建议个人小词库或术语表开启。";
       p.settings.push_back(std::move(ps));
     }
   }
