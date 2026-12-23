@@ -552,6 +552,8 @@ inline BackendConfigResult ConfigureProcessBackend(
   }
 
   const std::string vk_dll_utf8 = detail::WideToUtf8(vk_dll.wstring());
+  // ggml v1.0.0 ggml_backend_load(const char*) constructs fs::path from char*,
+  // which MSVC decodes using the active code page (ACP), not UTF-8.
   const std::string vk_dll_acp = vk_dll.string();
 #ifdef _WIN64
   // In explicit "vulkan" mode, eagerly pre-validate and load ggml-vulkan.dll

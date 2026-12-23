@@ -273,19 +273,17 @@
      if (ready()) announce(engine_->context());
      if (reranker_ready() && engine_->context()) engine_->context()->set_property("nova_lm_reranker_ready", "1");
      commit_ =engine_->context()->commit_notifier().connect([this](rime::Context *ctx) {
-@@ -1370,6 +1395,37 @@
+@@ -1370,6 +1395,43 @@
    }
  
    rime::an<rime::Translation> Apply(rime::an<rime::Translation> translation, rime::CandidateList *candidates) override {
 +#ifdef _WIN32
-+    try {
-+      return ApplyImpl(translation, candidates);
-+    } catch (const std::exception &e) {
++    auto handle_runtime_error = [&](const char *what) {
 +      auto cur = ready();
 +      if (cur && cur->lm.is_gpu()) {
 +        nova_backend_win::mark_gpu_failed();
-+        nova_backend_win::diag_log(string("nova_lm: runtime GPU failure: ") + e.what() + "; falling back to CPU");
-+        log_line(string("runtime GPU failure; falling back to CPU: ") + e.what());
++        nova_backend_win::diag_log(string("nova_lm: runtime GPU failure: ") + what + "; falling back to CPU");
++        log_line(string("runtime GPU failure; falling back to CPU: ") + what);
 +        {
 +          std::lock_guard<std::mutex> lock(g_mutex);
 +          g_model.reset();
@@ -298,8 +296,16 @@
 +                builtin_primary ? backend_ : "cpu", ane_model_file_, builtin_primary);
 +        }
 +      } else {
-+        nova_backend_win::diag_log(string("nova_lm: runtime inference exception: ") + e.what());
++        nova_backend_win::diag_log(string("nova_lm: runtime inference exception: ") + what);
 +      }
++    };
++    try {
++      return ApplyImpl(translation, candidates);
++    } catch (const std::exception &e) {
++      handle_runtime_error(e.what());
++      return translation;
++    } catch (...) {
++      handle_runtime_error("unknown exception");
 +      return translation;
 +    }
 +#else

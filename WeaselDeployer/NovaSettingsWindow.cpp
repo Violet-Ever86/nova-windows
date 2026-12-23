@@ -1292,10 +1292,20 @@ void restart_nova_server() {
     for (int i = 0; i < 20 && client.Connect(); ++i)
       Sleep(50);
   }
-  ShellExecuteW(NULL, L"open", exe.c_str(), NULL, dir.c_str(), SW_SHOWNORMAL);
-  if (g->backend_status)
-    SetWindowTextW(g->backend_status,
-                   L"已重启 Nova 服务，新后端将在模型加载时生效。");
+  HINSTANCE ret = ShellExecuteW(NULL, L"open", exe.c_str(), NULL, dir.c_str(),
+                                SW_SHOWNORMAL);
+  if (g->backend_status) {
+    const INT_PTR code = reinterpret_cast<INT_PTR>(ret);
+    if (code > 32) {
+      SetWindowTextW(g->backend_status,
+                     L"已重启 Nova 服务，新后端将在模型加载时生效。");
+    } else {
+      SetWindowTextW(
+          g->backend_status,
+          (L"启动 NovaServer.exe 失败（错误码 " + std::to_wstring(code) + L"）。")
+              .c_str());
+    }
+  }
 }
 
 void sync_options() {

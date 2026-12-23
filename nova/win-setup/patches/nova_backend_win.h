@@ -156,6 +156,8 @@ inline ggml_backend_t load_and_init_gpu_backend(const std::string &backend_dir,
   if (!dev) dev = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_GPU);
   if (!dev && !dll_path.empty()) {
     int seh_err = 0;
+    // ggml v1.0.0 ggml_backend_load(const char*) constructs fs::path from
+    // char*, which MSVC decodes using the active code page (ACP), not UTF-8.
     const std::string dll_acp = std::filesystem::u8path(dll_path).string();
     ggml_backend_reg_t reg =
         guarded_ggml_backend_load(dll_acp.c_str(), &seh_err);
