@@ -26,6 +26,13 @@ static bool IsShiftKey(WPARAM vk) {
   return vk == VK_SHIFT || vk == VK_LSHIFT || vk == VK_RSHIFT;
 }
 
+// Ctrl 切换由 ascii_composer 在松键时决定。即使按键透传，也要读取
+// 服务端返回的模式并刷新语言栏；不要在 Ctrl 按下时额外请求编辑会话。
+static bool IsModeKeyRelease(WPARAM vk) {
+  return IsShiftKey(vk) || vk == VK_CAPITAL || vk == VK_CONTROL ||
+         vk == VK_LCONTROL || vk == VK_RCONTROL;
+}
+
 static bool IsOtherModifier(WPARAM vk) {
   return vk == VK_CONTROL || vk == VK_LCONTROL || vk == VK_RCONTROL ||
          vk == VK_MENU || vk == VK_LMENU || vk == VK_RMENU || vk == VK_LWIN ||
@@ -401,7 +408,7 @@ STDMETHODIMP WeaselTSF::OnTestKeyUp(ITfContext* pContext,
     }
     _fTestKeyUpPending = FALSE;
     _ProcessKeyEvent(wParam, lParam, pfEaten);
-    const bool isModeKey = IsShiftKey(wParam) || wParam == VK_CAPITAL;
+    const bool isModeKey = IsModeKeyRelease(wParam);
     if (*pfEaten || _status.composing || _IsComposing() || isModeKey)
       _UpdateComposition(pContext);
     if (*pfEaten) {
@@ -431,7 +438,7 @@ STDMETHODIMP WeaselTSF::OnKeyUp(ITfContext* pContext,
       *pfEaten = TRUE;
     } else {
       _ProcessKeyEvent(wParam, lParam, pfEaten);
-      const bool isModeKey = IsShiftKey(wParam) || wParam == VK_CAPITAL;
+      const bool isModeKey = IsModeKeyRelease(wParam);
       if (!_async_edit &&
           (*pfEaten || _status.composing || _IsComposing() || isModeKey))
         _UpdateComposition(pContext);
