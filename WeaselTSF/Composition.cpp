@@ -317,6 +317,11 @@ class CGetTextExtentEditSession : public CEditSession {
   bool _enhancedPosition;
 };
 
+// 连接、读锁或访问权限失效，不是缺少坐标，不能继续推送候选位置。
+static bool IsPositionQueryBlocked(HRESULT hr) {
+  return hr == TF_E_DISCONNECTED || hr == TF_E_NOLOCK || hr == E_ACCESSDENIED;
+}
+
 bool WeaselTSF::_QueryCompositionPositionSync(TfEditCookie ec,
                                               ITfContext* pContext,
                                               ITfContextView* pContextView,
@@ -325,27 +330,38 @@ bool WeaselTSF::_QueryCompositionPositionSync(TfEditCookie ec,
                                               bool* needAsyncRetry) {
   if (needAsyncRetry)
     *needAsyncRetry = false;
-  if (!pContext || !pContextView)
+  // 取消组字后，异步结束前仍可能持有旧范围。此时或宿主接管候选时，
+  // 不要让排版通知触发服务端的待显示面板。
+  if (!pContext || !_status.composing || !_cand ||
+      (_oopUI && _cand->IsUILess()))
     return false;
 
-  com_ptr<ITfInsertAtSelection> pInsertAtSelection;
   RECT rc = {};
   BOOL fClipped = FALSE;
-  TF_SELECTION selection = {};
-  ULONG nSelection = 0;
 
-  if (FAILED(pContext->QueryInterface(IID_ITfInsertAtSelection,
-                                      (LPVOID*)&pInsertAtSelection))) {
-    _FlushPendingUI();
-    return false;
-  }
-  if (FAILED(pContext->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &selection,
-                                    &nSelection))) {
-    _FlushPendingUI();
-    return false;
-  }
+  // 定位不需要 ITfInsertAtSelection。自绘控件可能没有选区，但组字范围仍然有效。
   com_ptr<ITfRange> pSelectionRange;
-  pSelectionRange.Attach(selection.range);
+  if (pContextView) {
+    TF_SELECTION selection = {};
+    ULONG count = 0;
+    const HRESULT hr = pContext->GetSelection(ec, TF_DEFAULT_SELECTION, 1,
+                                             &selection, &count);
+    if (IsPositionQueryBlocked(hr))
+      return false;
+    if (hr == S_OK && count == 1)
+      pSelectionRange.Attach(selection.range);
+  }
+  HWND foreground = NULL;
+  if (!pContextView || !pSelectionRange) {
+    // 失焦后不能拿另一个程序的前台窗口作兜底。
+    DWORD pid = 0;
+    foreground = ::GetForegroundWindow();
+    if (!foreground || !::GetWindowThreadProcessId(foreground, &pid) ||
+        pid != ::GetCurrentProcessId())
+      return false;
+    nova_diag::LogIfChanged("tsf.missingGeometry",
+                            pContextView ? "selection" : "view");
+  }
 
   // Nova: keep the position taken when this input started, inline or not.
   // Without inline preedit the composition is empty, so its start is still
@@ -357,13 +373,13 @@ bool WeaselTSF::_QueryCompositionPositionSync(TfEditCookie ec,
   }
 
   HWND refWnd = NULL;
-  {
+  if (pContextView) {
     HWND viewWnd = NULL;
     if (pContextView->GetWnd(&viewWnd) == S_OK && viewWnd)
       refWnd = ::GetAncestor(viewWnd, GA_ROOT);
   }
   if (!refWnd)
-    refWnd = ::GetForegroundWindow();
+    refWnd = foreground ? foreground : ::GetForegroundWindow();
   RECT wr = {};
   const bool hasWr = refWnd && ::GetWindowRect(refWnd, &wr) &&
                      (wr.right > wr.left) && (wr.bottom > wr.top);
@@ -406,7 +422,8 @@ bool WeaselTSF::_QueryCompositionPositionSync(TfEditCookie ec,
   };
 
   com_ptr<ITfRange> pRange;
-  if (pComposition != nullptr && pComposition->GetRange(&pRange) == S_OK) {
+  if (pContextView && pComposition &&
+      pComposition->GetRange(&pRange) == S_OK && pRange) {
     pRange->Collapse(ec, TF_ANCHOR_START);
   } else {
     pRange = pSelectionRange;
@@ -419,8 +436,10 @@ bool WeaselTSF::_QueryCompositionPositionSync(TfEditCookie ec,
   // 宿主说 S_OK 但给的是占位角点：
   // 和 TS_E_NOLAYOUT 一样当作排版还没好。
   bool layoutPending = false;
-  if (pRange) {
+  if (pContextView && pRange) {
     hrExt = pContextView->GetTextExt(ec, pRange, &rc, &fClipped);
+    if (IsPositionQueryBlocked(hrExt))
+      return false;
     if (hrExt == S_OK && in_window(rc) && !is_corner_point(rc)) {
       if (rc.bottom > rc.top) {
         gotRect = true;
@@ -435,13 +454,15 @@ bool WeaselTSF::_QueryCompositionPositionSync(TfEditCookie ec,
 
   // 部分宿主（如 WPS / Qt / RichEdit）对折叠的 0 宽区间返回失败或 0 高度坐标；
   // 若组合区间有文本，改查完整组合区间矩形以获取真实行首位置。
-  if (!gotRect && pComposition != nullptr) {
+  if (!gotRect && pContextView && pComposition) {
     com_ptr<ITfRange> pFullRange;
     RECT rcFull = {};
     BOOL fClippedFull = FALSE;
     if (pComposition->GetRange(&pFullRange) == S_OK && pFullRange) {
       HRESULT hrFull =
           pContextView->GetTextExt(ec, pFullRange, &rcFull, &fClippedFull);
+      if (IsPositionQueryBlocked(hrFull))
+        return false;
       if (hrFull == S_OK && in_window(rcFull) && !is_corner_point(rcFull) &&
           rcFull.bottom > rcFull.top) {
         rc = rcFull;
@@ -546,7 +567,9 @@ bool WeaselTSF::_QueryCompositionPositionSync(TfEditCookie ec,
   // 宿主排版没好（TS_E_NOLAYOUT 或占位角点）时，
   // Win32 光标常是假的（WPS 每次都是同一个 (24,180)），不锁；
   // 下一次查询（异步重试、下一个键）拿到真实坐标再锁。
-  if (haveCaret && fixed && hrExt != TS_E_NOLAYOUT && !layoutPending) {
+  // 视图或选区缺失时，组字范围也可能暂时无法定位，不能锁定备用光标。
+  if (haveCaret && fixed && pSelectionRange && hrExt != TS_E_NOLAYOUT &&
+      !layoutPending) {
     _inputRc = fallback;
     _inputRcSet = true;
   }
@@ -565,11 +588,15 @@ bool WeaselTSF::_QueryCompositionPositionSync(TfEditCookie ec,
 
 BOOL WeaselTSF::_UpdateCompositionWindowSync(TfEditCookie ec,
                                              ITfContext* pContext) {
-  if (!pContext)
+  if (!pContext || !_cand)
     return FALSE;
   com_ptr<ITfContextView> pContextView;
-  if (pContext->GetActiveView(&pContextView) != S_OK || !pContextView)
+  const HRESULT hr = pContext->GetActiveView(&pContextView);
+  if (IsPositionQueryBlocked(hr))
     return FALSE;
+  // 服务端在收到首个坐标前只缓存候选。没有文本视图也要走 Win32 光标和窗口兜底。
+  if (hr != S_OK)
+    pContextView.Release();
   bool needAsyncRetry = false;
   const bool ok = _QueryCompositionPositionSync(
       ec, pContext, pContextView, _pComposition,
@@ -583,6 +610,9 @@ BOOL WeaselTSF::_UpdateCompositionWindowSync(TfEditCookie ec,
 }
 
 STDMETHODIMP CGetTextExtentEditSession::DoEditSession(TfEditCookie ec) {
+  // 可能已经切换输入框，或开始了下一段组字。
+  if (!_pTextService || !_pTextService->_IsCurrentComposition(_pComposition))
+    return S_OK;
   _pTextService->_QueryCompositionPositionSync(
       ec, _pContext, _pContextView, _pComposition, _enhancedPosition);
   return S_OK;
