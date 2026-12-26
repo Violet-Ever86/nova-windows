@@ -234,6 +234,14 @@ make("font-no-files", base_m("font-no-files", "font"), {"README.md": "# Only rea
 make("font-bad-ext", base_m("font-bad-ext", "font"), {"Good.otf": b"OTTO\x00\x00", "extra.txt": "nope\n"})
 make("non-font-with-otf", base_m("non-font-with-otf", "phrase"), {"phrases.tsv": "星语\txy\n", "Sneaky.otf": b"OTTO\x00\x00"})
 
+# voice (valid onnx+txt+json, missing model.int8.onnx, empty onnx, bad ext, onnx in non-voice plugin)
+make("voice-ok", base_m("voice-ok", "voice"),
+     {"model.int8.onnx": b"\x08\x07\x12\x00", "tokens.txt": "a 0\n", "route12.json": "{}\n", "README.md": "# Voice\n"})
+make("voice-missing-model", base_m("voice-missing-model", "voice"), {"tokens.txt": "a 0\n"})
+make("voice-empty-onnx", base_m("voice-empty-onnx", "voice"), {"model.int8.onnx": b""})
+make("voice-bad-ext", base_m("voice-bad-ext", "voice"), {"model.int8.onnx": b"\x08\x07", "extra.png": b"\x89PNG"})
+make("non-voice-with-onnx", base_m("non-voice-with-onnx", "phrase"), {"phrases.tsv": "星语\txy\n", "Sneaky.onnx": b"\x08\x07"})
+
 # Cross-validator edge cases (api_version, priority, whitespace, capabilities, lang)
 make("edge-api-leading-zero", hk("edge-api-leading-zero", "api_version: 01\n"), {"hook.lua": "return {}\n"})
 make("edge-priority-huge", hk("edge-priority-huge", "priority: 99999999999999999999\n"), {"hook.lua": "return {}\n"})

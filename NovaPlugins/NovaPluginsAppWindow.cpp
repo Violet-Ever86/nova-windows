@@ -94,6 +94,7 @@ constexpr CategorySpec kCategories[] = {
     {"theme", L"外观主题"},
     {"punct", L"符号标点"},
     {"font", L"扩展字体"},
+    {"voice", L"语音模型"},
 };
 
 struct SettingCtrl {

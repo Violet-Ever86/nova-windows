@@ -1171,7 +1171,7 @@ static std::wstring download_package(const MarketEntry& entry,
     return L"插件「" + u8tow(entry.name) + L"」没有可用的下载地址。";
   }
 
-  const uint64_t max_bytes = (entry.type == "model") ? kMaxModelBytes : kMaxPluginBytes;
+  const uint64_t max_bytes = (entry.type == "model" || entry.type == "voice") ? kMaxModelBytes : kMaxPluginBytes;
   if (entry.size > 0 && static_cast<uint64_t>(entry.size) > max_bytes) {
     return L"插件包大小超过安全上限。";
   }

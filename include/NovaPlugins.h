@@ -784,6 +784,12 @@ inline const std::set<std::string>& font_only_extensions() {
   return v;
 }
 
+// 只有语音模型插件可以带这些扩展名。
+inline const std::set<std::string>& voice_only_extensions() {
+  static const std::set<std::string> v = {"onnx"};
+  return v;
+}
+
 // 打包工具顺手带进来的，忽略。
 inline bool ignored_name(const std::string& name) {
   return name == ".DS_Store" || name == "__MACOSX";
@@ -878,7 +884,7 @@ struct Check {
   static bool supports_type(const std::string& value) {
     static const std::unordered_set<std::string> kTypes = {
         "shuangpin", "aux",  "table",   "dict",  "theme", "keymap",
-        "phrase",    "hook", "algebra", "model", "punct", "font"};
+        "phrase",    "hook", "algebra", "model", "punct", "font", "voice"};
     return kTypes.count(value) != 0;
   }
 
@@ -919,7 +925,7 @@ struct Check {
     if (!supports_type(type)) {
       errors.push_back(
           u8"type 只能是 shuangpin | aux | table | dict | theme | keymap | "
-          u8"phrase | hook | algebra | model | punct | font");
+          u8"phrase | hook | algebra | model | punct | font | voice");
     } else {
       static const std::unordered_set<std::string> kCommonKeys = {
           "id",       "type",        "name",        "version",  "author",
@@ -942,6 +948,7 @@ struct Check {
                 "reranker_weight", "eval", "charmap", "rare"}},
               {"punct", {}},
               {"font", {"families"}},
+              {"voice", {}},
           };
       const auto& extra = kTypeKeys.at(type);
       for (const auto& k : m.keys) {
@@ -1067,6 +1074,7 @@ struct Check {
                        : type == "algebra" ? "rules.tsv"
                        : type == "model"   ? "model.gguf"
                        : type == "punct"   ? "symbols.yaml"
+                       : type == "voice"   ? "model.int8.onnx"
                                            : nullptr;
     if (need) {
       auto it = files.find(need);
@@ -1094,6 +1102,8 @@ struct Check {
         check_model(it->second);
       else if (type == "punct")
         check_punct(it->second);
+      else if (type == "voice")
+        check_voice(files);
     } else if (type == "font") {
       check_font(files);
     }
@@ -1117,10 +1127,13 @@ struct Check {
       if (forbidden_extensions().count(ext) &&
           !(type == "hook" && name == "hook.lua"))
         errors.push_back(name + u8"：插件只能带数据，不能带脚本或可执行文件");
-      else if (model_only_extensions().count(ext) && type != "model")
+      else if (model_only_extensions().count(ext) &&
+               !(type == "model" || (type == "voice" && ext == "json")))
         errors.push_back(name + u8"：只有模型插件可以带 ." + ext + u8" 文件");
       else if (font_only_extensions().count(ext) && type != "font")
         errors.push_back(name + u8"：只有字体插件可以带 ." + ext + u8" 文件");
+      else if (voice_only_extensions().count(ext) && type != "voice")
+        errors.push_back(name + u8"：只有语音模型插件可以带 ." + ext + u8" 文件");
       else if (hash != listed.end()) {
         std::string actual;
         if (precomputed_hashes) {
@@ -1999,6 +2012,25 @@ struct Check {
       errors.push_back(u8"font 插件至少要有一个字体文件（.ttf / .otf / .ttc）");
   }
 
+  void check_voice(const Files& files) {
+    for (const auto& kv : files) {
+      const std::string& name = kv.first;
+      const std::string& data = kv.second;
+      const std::string ext = lower(path_extension(name));
+      if (voice_only_extensions().count(ext)) {
+        if (data.empty())
+          errors.push_back(name + u8" 为空");
+      } else if (ext == "txt" || ext == "json" || name == "README.md" ||
+                 name == "LICENSE" || name == "LICENSE.txt") {
+        continue;
+      } else {
+        errors.push_back(
+            name +
+            u8"：voice 插件只能包含语音模型及词表文件（.onnx / .txt / .json）、README.md 或 LICENSE");
+      }
+    }
+  }
+
   void check_punct(const std::string& data) {
     const size_t before = errors.size();
     const auto lines = text_lines(data, "symbols.yaml", &errors);
@@ -2830,7 +2862,8 @@ inline Folder read_folder(const fs::path& dir) {
       continue;
     }
     const std::string ext = lower(path_extension(name));
-    if (name == "model.gguf" || font_only_extensions().count(ext)) {
+    if (name == "model.gguf" || font_only_extensions().count(ext) ||
+        voice_only_extensions().count(ext)) {
       std::error_code fec;
       const auto fsz = fs::file_size(e.second, fec);
       if (!fec && fsz > 1024 * 1024) {
