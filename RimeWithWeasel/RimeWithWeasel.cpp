@@ -973,6 +973,11 @@ void RimeWithWeaselHandler::_ApplyNovaOptions(RimeSessionId session_id) {
   rime_api->set_property(session_id, "nova_user_lua_dir",
                          m_nova_user_lua_dir.c_str());
   rime_api->set_property(session_id, "nova_dicts", m_nova_dicts.c_str());
+  static const char* const sp_names[] = {"zrm", "flypy", "mspy", "sogou"};
+  static const char* const shape_names[] = {"zrm", "flypy", "moqi"};
+  const bool ps = m_nova_layout_type == "phonoshape";
+  rime_api->set_property(session_id, "nova_ps_sp", ps ? sp_names[nova::ps_sp()] : "");
+  rime_api->set_property(session_id, "nova_ps_aux", ps ? shape_names[nova::ps_aux()] : "");
   rime_api->set_property(session_id, "nova_hooks", m_nova_hooks.c_str());
   rime_api->set_property(session_id, "nova_phrases_dirs",
                          m_nova_phrases_dirs.c_str());
@@ -1215,7 +1220,8 @@ static std::string NovaLuaPath(const std::filesystem::path& dir) {
 
 void RimeWithWeaselHandler::_NovaResolveLayout() {
   const std::wstring stored = nova::layout();
-  const std::wstring key = stored + L"|" + std::to_wstring(nova::plugins_gen());
+  const bool ps = nova::ps_active();
+  const std::wstring key = stored + (ps ? L"|ps|" : L"|") + std::to_wstring(nova::plugins_gen());
   if (key == m_nova_layout_key)
     return;
   m_nova_layout_key = key;
@@ -1258,7 +1264,10 @@ void RimeWithWeaselHandler::_NovaResolveLayout() {
     if (!p.usable() ||
         !nova_plugins::is_enabled(enabled_map, p.id, p.builtin, p.type))
       continue;
-    if (p.type == "dict") {
+    if (ps && p.type == "phonoshape" && p.id == "smart-phonoshape") {
+      m_nova_layout_type = p.type;
+      m_nova_layout = p.id;
+    } else if (p.type == "dict") {
       if (!m_nova_dicts.empty())
         m_nova_dicts += '\n';
       m_nova_dicts += NovaLuaPath(p.dir);
@@ -1319,6 +1328,12 @@ void RimeWithWeaselHandler::_NovaResolveLayout() {
 
   if (migrate_fuzzy)
     nova::set_reg_dword(L"NovaFuzzyMigrated", 1);
+  if (m_nova_layout_type == "phonoshape") {
+    m_nova_hooks.clear();
+    m_nova_keymap_dirs.clear();
+    m_nova_algebra_dirs.clear();
+    return;
+  }
   if (stored == L"zrm" || stored == L"quanpin")
     return;
   // 选着的插件没了、文件坏了：用自然码（和 Mac 版 NovaOptions.layout 一样）。

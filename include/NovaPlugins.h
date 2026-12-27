@@ -884,7 +884,7 @@ struct Check {
   static bool supports_type(const std::string& value) {
     static const std::unordered_set<std::string> kTypes = {
         "shuangpin", "aux",  "table",   "dict",  "theme", "keymap",
-        "phrase",    "hook", "algebra", "model", "punct", "font", "voice"};
+        "phrase",    "hook", "algebra", "model", "punct", "font", "voice", "phonoshape"};
     return kTypes.count(value) != 0;
   }
 
@@ -925,7 +925,7 @@ struct Check {
     if (!supports_type(type)) {
       errors.push_back(
           u8"type 只能是 shuangpin | aux | table | dict | theme | keymap | "
-          u8"phrase | hook | algebra | model | punct | font | voice");
+          u8"phrase | hook | algebra | model | punct | font | voice | phonoshape");
     } else {
       static const std::unordered_set<std::string> kCommonKeys = {
           "id",       "type",        "name",        "version",  "author",
@@ -949,6 +949,7 @@ struct Check {
               {"punct", {}},
               {"font", {"families"}},
               {"voice", {}},
+              {"phonoshape", {}},
           };
       const auto& extra = kTypeKeys.at(type);
       for (const auto& k : m.keys) {
@@ -1065,6 +1066,7 @@ struct Check {
     check_settings();
     const char* need = type == "shuangpin" ? "keys.tsv"
                        : type == "aux"     ? "codes.tsv"
+                       : type == "phonoshape" ? "phonoshape.tsv"
                        : type == "table"   ? "table.tsv"
                        : type == "dict"    ? "words.tsv"
                        : type == "theme"   ? "theme.yaml"
@@ -1084,6 +1086,12 @@ struct Check {
         check_shuangpin(it->second, syllables);
       else if (type == "aux")
         check_aux(it->second, base);
+      else if (type == "phonoshape") {
+        if (id != "smart-phonoshape" || m.has("settings") ||
+            files.size() != 1 + files.count("README.md") ||
+            it->second != "sp\tzrm\tflypy\tmspy\tsogou\naux\tzrm\tflypy\tmoqi\ndefault\tzrm\tzrm\n")
+          errors.push_back(u8"智能音形声明不符合 V1 规范");
+      }
       else if (type == "table")
         check_table(it->second);
       else if (type == "dict")
@@ -2805,6 +2813,8 @@ struct Plugin {
       return u8"双拼方案";
     if (type == "aux")
       return u8"辅助码";
+    if (type == "phonoshape")
+      return u8"智能音形";
     if (type == "table")
       return u8"形码方案";
     if (type == "dict")

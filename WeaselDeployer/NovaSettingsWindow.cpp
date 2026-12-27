@@ -46,6 +46,8 @@ enum : int {
   IDC_PHRASE_HOTKEY_RESET = 147,
   IDC_IMPORT_PHRASES = 148,
   IDC_PHRASES_ALT = 149,
+  IDC_PS_SP = 163,
+  IDC_PS_AUX = 164,
   IDC_AUX = 160,
   IDC_MANAGE = 161,
   IDC_OPTIONS_MANAGE = 162,
@@ -131,6 +133,7 @@ struct Window {
   HWND layout_title = NULL;
   std::vector<HWND> layout_radios;
   std::vector<std::string> layout_ids;
+  HWND ps_sp = NULL, ps_aux = NULL;
   HWND layout_hint = NULL, aux_title = NULL, aux_desc = NULL, aux = NULL;
   std::vector<std::string> aux_ids;
   HWND progress = NULL, status = NULL;
@@ -418,6 +421,15 @@ void show_page(int page) {
   for (int p = 0; p < kPageCount; ++p)
     for (HWND c : g->pages[p])
       ShowWindow(c, p == page ? SW_SHOW : SW_HIDE);
+  const bool ps = page == kLayoutPage &&
+                  nova_store::current_layout(g->plugins) == "smart-phonoshape";
+  ShowWindow(g->ps_sp, ps ? SW_SHOW : SW_HIDE);
+  ShowWindow(g->ps_aux, ps ? SW_SHOW : SW_HIDE);
+  if (ps) {
+    // 这里的辅助码选择器只改变音形方案，原方案的词库无需重编。
+    for (HWND c : {g->layout_div_aux, g->aux_title, g->aux_desc, g->aux})
+      ShowWindow(c, SW_HIDE);
+  }
   for (HWND r : g->layout_radios)
     ShowWindow(r, page == kLayoutPage ? SW_SHOW : SW_HIDE);
   for (size_t i = 0; i < std::size(g->algebra_boxes); ++i)
@@ -483,6 +495,8 @@ std::vector<LayoutItem> layout_items() {
     items.push_back(
         {p.id,
          w(p.name) + (p.description.empty() ? L"" : L"　" + w(p.description))});
+  for (const auto& p : nova_store::choices(g->plugins, "phonoshape", current))
+    items.push_back({p.id, w(p.name) + L"　" + w(p.description)});
   return items;
 }
 
@@ -496,6 +510,13 @@ void place_layout_page() {
     y += 24;
   }
   y += 4;
+  if (nova_store::current_layout(g->plugins) == "smart-phonoshape") {
+    ComboBox_SetCurSel(g->ps_sp, nova::ps_sp());
+    ComboBox_SetCurSel(g->ps_aux, nova::ps_aux());
+    move(g->ps_sp, kX + 8, y, kW / 2 - 16, 200);
+    move(g->ps_aux, kX + kW / 2, y, kW / 2 - 8, 200);
+    y += 32;
+  }
   const int layout_hint_h = measure_label_dip(g->layout_hint, kW, 38);
   move(g->layout_hint, kX, y, kW, layout_hint_h);
   y += layout_hint_h + 6;
@@ -1497,6 +1518,14 @@ void build() {
             L"音节后打两个大写字母筛字，全拼也能用（niRE、ni`re 都是「你」）。"
             L"换了以后要在本机重新编译一次词库，约一分钟，期间照常打字。",
             x, top, wd, 40));
+  g->ps_sp = add(kLayoutPage, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_TABSTOP,
+                 x, top, 200, 200, IDC_PS_SP);
+  g->ps_aux = add(kLayoutPage, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_TABSTOP,
+                  x, top, 200, 200, IDC_PS_AUX);
+  for (auto title : {L"双拼：自然码", L"双拼：小鹤", L"双拼：微软", L"双拼：搜狗"})
+    ComboBox_AddString(g->ps_sp, title);
+  for (auto title : {L"辅助码：自然码", L"辅助码：小鹤", L"辅助码：墨奇"})
+    ComboBox_AddString(g->ps_aux, title);
   g->aux = add(kLayoutPage, WC_COMBOBOXW, L"",
                CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP | WS_GROUP, x + 8,
                top, 240, 300, IDC_AUX);
@@ -1981,6 +2010,16 @@ LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         return 0;
       }
+      if (id == IDC_PS_SP || id == IDC_PS_AUX) {
+        if (HIWORD(wp) == CBN_SELCHANGE) {
+          const int sel = ComboBox_GetCurSel((HWND)lp);
+          if (sel >= 0) {
+            nova::set_reg_dword(id == IDC_PS_SP ? L"NovaPSSp" : L"NovaPSAux", sel);
+            notify_server();
+          }
+        }
+        return 0;
+      }
       if (id == IDC_AUX) {
         if (HIWORD(wp) != CBN_SELCHANGE)
           break;
@@ -1999,7 +2038,17 @@ LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       if (HIWORD(wp) != BN_CLICKED)
         break;
       if (id >= IDC_LAYOUT && id < IDC_LAYOUT + (int)g->layout_ids.size()) {
-        nova::set_layout(u8tow(g->layout_ids[id - IDC_LAYOUT]).c_str());
+        const auto& choice = g->layout_ids[id - IDC_LAYOUT];
+        const bool ps = choice == "smart-phonoshape";
+        if (ps) {
+          nova::set_reg_dword(L"NovaPSSp", nova::ps_sp());
+          nova::set_reg_dword(L"NovaPSAux", nova::ps_aux());
+        } else {
+          nova::set_layout(u8tow(choice).c_str());
+        }
+        nova::set_reg_dword(L"NovaPSActive", ps);
+        place_layout_page();
+        show_page(g->page);
         notify_server();
       } else if (id >= IDC_TOGGLE &&
                  id < IDC_TOGGLE + (int)std::size(g->toggles)) {

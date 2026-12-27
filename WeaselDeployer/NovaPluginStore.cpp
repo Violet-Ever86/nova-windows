@@ -132,6 +132,11 @@ std::vector<np::Plugin> choices(const std::vector<np::Plugin>& all,
 }
 
 std::string current_layout(const std::vector<np::Plugin>& all) {
+  if (nova::ps_active()) {
+    auto p = find(all, "smart-phonoshape", "phonoshape");
+    if (p && is_enabled(*p))
+      return p->id;
+  }
   const std::string id = wtou8(nova::layout());
   if (id == "zrm" || id == "quanpin" || find(all, id, "shuangpin") ||
       find(all, id, "table"))

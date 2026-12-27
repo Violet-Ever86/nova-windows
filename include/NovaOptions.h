@@ -170,6 +170,20 @@ inline void set_reg_dword(const wchar_t* name, DWORD v) {
                   sizeof(v));
 }
 
+// 音形单独存储；旧版只读 NovaLayout，降级无需改写偏好。
+inline bool ps_active() { return reg_dword(L"NovaPSActive", 0) != 0; }
+inline DWORD ps_sp() {
+  auto sp = layout();
+  DWORD n = reg_dword(L"NovaPSSp", sp == L"flypy" ? 1 : sp == L"mspy" ? 2 :
+                                  sp == L"sogou" ? 3 : 0);
+  return n < 4 ? n : 0;
+}
+inline DWORD ps_aux() {
+  auto a = aux();
+  DWORD n = reg_dword(L"NovaPSAux", a == L"aux-flypy" ? 1 : a == L"aux-moqi" ? 2 : 0);
+  return n < 3 ? n : 0;
+}
+
 // MARK: 插件开关（docs/plugins.md「开关的默认值」）
 // 只记用户动过的：HKCU\Software\Nova\NovaPluginsEnabled 下每个插件 id 一个
 // DWORD（1 开 0 关）。 没动过的按
@@ -579,6 +593,7 @@ inline const HotkeyAction* set_hotkey(const HotkeyAction& a, size_t preset) {
 inline bool handle_menu(UINT id) {
   for (const auto& l : kLayouts)
     if (l.menu_id == id) {
+      set_reg_dword(L"NovaPSActive", 0);
       set_layout(l.key);
       return true;
     }
@@ -593,7 +608,7 @@ inline bool handle_menu(UINT id) {
 // 弹出菜单前按注册表打勾。CheckMenuItem 按命令号找，子菜单里的也找得到。
 inline void check_menu(HMENU menu) {
   // 用的是菜单里没有的方案（智能ABC、导入的……）时一项都不勾。
-  const std::wstring cur = layout();
+  const std::wstring cur = ps_active() ? L"" : layout();
   UINT cur_id = 0;
   for (const auto& l : kLayouts)
     if (cur == l.key)

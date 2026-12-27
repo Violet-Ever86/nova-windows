@@ -83,6 +83,7 @@ struct CategorySpec {
 constexpr CategorySpec kCategories[] = {
     {"", L"全部"},
     {"shuangpin", L"双拼方案"},
+    {"phonoshape", L"智能音形"},
     {"table", L"码表方案"},
     {"aux", L"辅助码"},
     {"hook", L"功能钩子"},
@@ -500,6 +501,8 @@ bool contains_ci(const std::string& hay_utf8, const std::wstring& needle_lower) 
 std::string installed_type_label(const std::string& type) {
   if (type == "shuangpin")
     return u8"双拼方案";
+  if (type == "phonoshape")
+    return u8"智能音形";
   if (type == "table")
     return u8"码表方案";
   if (type == "aux")

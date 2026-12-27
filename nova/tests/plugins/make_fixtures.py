@@ -369,3 +369,10 @@ make("theme-preview-corrupt", base_m("theme-preview-corrupt", "theme"), {
 })
 
 print(f"{len(list(OUT.iterdir()))} 个插件文件夹：{OUT}")
+
+# 音形只允许固定声明，不包含代码或自定义键位。
+ps = sp("smart-phonoshape").replace("type: shuangpin", "type: phonoshape")
+declaration = "sp\tzrm\tflypy\tmspy\tsogou\naux\tzrm\tflypy\tmoqi\ndefault\tzrm\tzrm\n"
+make("smart-phonoshape", ps, {"phonoshape.tsv": declaration})
+make("bad-shape", ps, {"phonoshape.tsv": declaration.replace("moqi", "custom")})
+make("shape-script", ps, {"phonoshape.tsv": declaration, "hook.lua": "return {}"})

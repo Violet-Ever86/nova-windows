@@ -600,6 +600,8 @@ bool parse_json(const std::string& utf8, JsonValue* out, std::string* error) {
 std::string MarketEntry::type_name() const {
   if (type == "shuangpin")
     return u8"双拼方案";
+  if (type == "phonoshape")
+    return u8"智能音形";
   if (type == "table")
     return u8"码表方案";
   if (type == "aux")
