@@ -48,6 +48,8 @@ enum : int {
   IDC_PHRASES_ALT = 149,
   IDC_PS_SP = 163,
   IDC_PS_AUX = 164,
+  IDC_PS_AUX_MODE = 165,
+  IDC_PS_LEAD = 166,
   IDC_AUX = 160,
   IDC_MANAGE = 161,
   IDC_OPTIONS_MANAGE = 162,
@@ -133,7 +135,10 @@ struct Window {
   HWND layout_title = NULL;
   std::vector<HWND> layout_radios;
   std::vector<std::string> layout_ids;
-  HWND ps_sp = NULL, ps_aux = NULL;
+  HWND ps_sp = NULL, ps_aux = NULL, ps_aux_mode = NULL, ps_lead = NULL,
+       ps_hint = NULL;
+  std::vector<std::string> ps_sp_ids, ps_aux_ids;
+  std::vector<bool> ps_sp_semi;
   HWND layout_hint = NULL, aux_title = NULL, aux_desc = NULL, aux = NULL;
   std::vector<std::string> aux_ids;
   HWND progress = NULL, status = NULL;
@@ -141,6 +146,7 @@ struct Window {
   HWND manage = NULL, manage_hint = NULL;
 
   HWND toggles[3] = {};
+  HWND english_conflict_hint = NULL;
   HWND fuzzy[11] = {};
   // 拼写规则插件（type: algebra，用户自己写的模糊音规则）：最多列 8
   // 个（两行），多的在插件中心开关。 不放进 pages：个数跟着插件变，显示由
@@ -425,10 +431,20 @@ void show_page(int page) {
                   nova_store::current_layout(g->plugins) == "smart-phonoshape";
   ShowWindow(g->ps_sp, ps ? SW_SHOW : SW_HIDE);
   ShowWindow(g->ps_aux, ps ? SW_SHOW : SW_HIDE);
+  ShowWindow(g->ps_aux_mode, ps ? SW_SHOW : SW_HIDE);
+  ShowWindow(g->ps_lead, ps ? SW_SHOW : SW_HIDE);
+  ShowWindow(g->ps_hint, ps ? SW_SHOW : SW_HIDE);
   if (ps) {
     // 这里的辅助码选择器只改变音形方案，原方案的词库无需重编。
     for (HWND c : {g->layout_div_aux, g->aux_title, g->aux_desc, g->aux})
       ShowWindow(c, SW_HIDE);
+  }
+  if (g->english_conflict_hint) {
+    const bool show_conflict =
+        page == kOptionsPage &&
+        nova_store::current_layout(g->plugins) == "smart-phonoshape" &&
+        nova::ps_aux_mode() == L"lower";
+    ShowWindow(g->english_conflict_hint, show_conflict ? SW_SHOW : SW_HIDE);
   }
   for (HWND r : g->layout_radios)
     ShowWindow(r, page == kLayoutPage ? SW_SHOW : SW_HIDE);
@@ -511,11 +527,58 @@ void place_layout_page() {
   }
   y += 4;
   if (nova_store::current_layout(g->plugins) == "smart-phonoshape") {
-    ComboBox_SetCurSel(g->ps_sp, nova::ps_sp());
-    ComboBox_SetCurSel(g->ps_aux, nova::ps_aux());
+    const std::string cur_sp = wtou8(nova::ps_sp_id());
+    const std::string cur_aux = wtou8(nova::ps_aux_id());
+    int sp_sel = 0, aux_sel = 0;
+    bool sp_semi = false;
+    for (size_t i = 0; i < g->ps_sp_ids.size(); ++i) {
+      if (g->ps_sp_ids[i] == cur_sp) {
+        sp_sel = (int)i;
+        sp_semi = i < g->ps_sp_semi.size() && g->ps_sp_semi[i];
+        break;
+      }
+    }
+    for (size_t i = 0; i < g->ps_aux_ids.size(); ++i) {
+      if (g->ps_aux_ids[i] == cur_aux) {
+        aux_sel = (int)i;
+        break;
+      }
+    }
+    const std::wstring mode = nova::ps_aux_mode();
+    const std::wstring lead = nova::ps_lead_key();
+    const int mode_sel = mode == L"lower" ? 1 : 0;
+    const int lead_sel = lead == L";" ? 1 : lead == L"[" ? 2 : lead == L"/" ? 3 : 0;
+    ComboBox_SetCurSel(g->ps_sp, sp_sel);
+    ComboBox_SetCurSel(g->ps_aux, aux_sel);
+    ComboBox_SetCurSel(g->ps_aux_mode, mode_sel);
+    ComboBox_SetCurSel(g->ps_lead, lead_sel);
+    EnableWindow(g->ps_lead, mode == L"explicit");
+    if (mode == L"lower") {
+      SetWindowTextW(
+          g->ps_hint,
+          L"「小写直输」支持无引导连打辅助码；已自动暂停中英混输、简拼与纠错，切回「大写或其它」即恢复。");
+    } else if (lead == L";" && sp_semi) {
+      SetWindowTextW(
+          g->ps_hint,
+          L"当前双拼占用分号键，已自动避让分号引导；仍支持 Shift 大写、反引号 ` 与后置斜杠 /。");
+    } else if (lead == L"/") {
+      SetWindowTextW(
+          g->ps_hint,
+          L"前置斜杠 / 引导已启用（自动停用后置斜杠确认）；同时支持 Shift 大写、反引号 ` 与中英混输。");
+    } else {
+      SetWindowTextW(
+          g->ps_hint,
+          L"「大写或其它」支持 Shift 大写、反引号 `、后置斜杠 / 与可选引导键；中英混输照常生效。");
+    }
     move(g->ps_sp, kX + 8, y, kW / 2 - 16, 200);
     move(g->ps_aux, kX + kW / 2, y, kW / 2 - 8, 200);
-    y += 32;
+    y += 30;
+    move(g->ps_aux_mode, kX + 8, y, kW / 2 - 16, 200);
+    move(g->ps_lead, kX + kW / 2, y, kW / 2 - 8, 200);
+    y += 30;
+    const int ps_hint_h = measure_label_dip(g->ps_hint, kW - 8, 36);
+    move(g->ps_hint, kX + 8, y, kW - 8, ps_hint_h);
+    y += ps_hint_h + 6;
   }
   const int layout_hint_h = measure_label_dip(g->layout_hint, kW, 38);
   move(g->layout_hint, kX, y, kW, layout_hint_h);
@@ -591,6 +654,38 @@ void rebuild_aux() {
   ComboBox_SetCurSel(g->aux, selected);
 }
 
+void rebuild_ps_choices() {
+  const std::string cur_sp = wtou8(nova::ps_sp_id());
+  const std::string cur_aux = wtou8(nova::ps_aux_id());
+  ComboBox_ResetContent(g->ps_sp);
+  g->ps_sp_ids.clear();
+  g->ps_sp_semi.clear();
+  bool has_zrm = false;
+  for (const auto& p : nova_store::choices(g->plugins, "shuangpin", cur_sp)) {
+    if (p.id == "zrm") has_zrm = true;
+    ComboBox_AddString(g->ps_sp, (L"双拼：" + w(p.name)).c_str());
+    g->ps_sp_ids.push_back(p.id);
+    g->ps_sp_semi.push_back(p.uses_semicolon);
+  }
+  if (!has_zrm) {
+    ComboBox_InsertString(g->ps_sp, 0, L"双拼：自然码双拼");
+    g->ps_sp_ids.insert(g->ps_sp_ids.begin(), "zrm");
+    g->ps_sp_semi.insert(g->ps_sp_semi.begin(), false);
+  }
+  ComboBox_ResetContent(g->ps_aux);
+  g->ps_aux_ids.clear();
+  bool has_aux_zrm = false;
+  for (const auto& p : nova_store::choices(g->plugins, "aux", cur_aux)) {
+    if (p.id == "aux-zrm") has_aux_zrm = true;
+    ComboBox_AddString(g->ps_aux, (L"辅助码：" + w(p.name)).c_str());
+    g->ps_aux_ids.push_back(p.id);
+  }
+  if (!has_aux_zrm) {
+    ComboBox_InsertString(g->ps_aux, 0, L"辅助码：自然码形码");
+    g->ps_aux_ids.insert(g->ps_aux_ids.begin(), "aux-zrm");
+  }
+}
+
 // 「模糊音」下面的自定义规则插件开关：名字、开没开；没装时一句提示，超过 8
 // 个时提示其余的去插件中心开关。
 void sync_algebra() {
@@ -646,6 +741,7 @@ void refresh_all() {
   g->plugins = nova_store::scan();
   rebuild_layouts();
   rebuild_aux();
+  rebuild_ps_choices();
   sync_algebra();
   place_layout_page();
   show_page(g->page);
@@ -1426,10 +1522,19 @@ void restart_nova_server() {
 }
 
 void sync_options() {
-  for (size_t i = 0; i < std::size(g->toggles); ++i)
+  const bool english_paused =
+      nova_store::current_layout(g->plugins) == "smart-phonoshape" &&
+      nova::ps_aux_mode() == L"lower";
+  for (size_t i = 0; i < std::size(g->toggles); ++i) {
     Button_SetCheck(g->toggles[i], nova::toggle(nova::kToggles[i])
                                        ? BST_CHECKED
                                        : BST_UNCHECKED);
+    if (i == 2)
+      EnableWindow(g->toggles[i], !english_paused);
+  }
+  if (g->english_conflict_hint)
+    ShowWindow(g->english_conflict_hint,
+               (g->page == kOptionsPage && english_paused) ? SW_SHOW : SW_HIDE);
   for (size_t i = 0; i < std::size(g->fuzzy); ++i)
     Button_SetCheck(g->fuzzy[i], nova::fuzzy_pair(nova::kFuzzyPairs[i].id)
                                      ? BST_CHECKED
@@ -1518,14 +1623,19 @@ void build() {
             L"音节后打两个大写字母筛字，全拼也能用（niRE、ni`re 都是「你」）。"
             L"换了以后要在本机重新编译一次词库，约一分钟，期间照常打字。",
             x, top, wd, 40));
-  g->ps_sp = add(kLayoutPage, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_TABSTOP,
+  g->ps_sp = add(kLayoutPage, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP,
                  x, top, 200, 200, IDC_PS_SP);
-  g->ps_aux = add(kLayoutPage, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_TABSTOP,
+  g->ps_aux = add(kLayoutPage, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP,
                   x, top, 200, 200, IDC_PS_AUX);
-  for (auto title : {L"双拼：自然码", L"双拼：小鹤", L"双拼：微软", L"双拼：搜狗"})
-    ComboBox_AddString(g->ps_sp, title);
-  for (auto title : {L"辅助码：自然码", L"辅助码：小鹤", L"辅助码：墨奇"})
-    ComboBox_AddString(g->ps_aux, title);
+  g->ps_aux_mode = add(kLayoutPage, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_TABSTOP,
+                       x, top, 200, 200, IDC_PS_AUX_MODE);
+  g->ps_lead = add(kLayoutPage, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_TABSTOP,
+                   x, top, 200, 200, IDC_PS_LEAD);
+  g->ps_hint = mute(label(kLayoutPage, L"", x, top, wd, 36));
+  for (auto title : {L"辅助码输入模式：大写或其它", L"辅助码输入模式：小写直输"})
+    ComboBox_AddString(g->ps_aux_mode, title);
+  for (auto title : {L"引导键：无", L"引导键：分号 ;", L"引导键：左括号 [", L"引导键：前置斜杠 /"})
+    ComboBox_AddString(g->ps_lead, title);
   g->aux = add(kLayoutPage, WC_COMBOBOXW, L"",
                CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP | WS_GROUP, x + 8,
                top, 240, 300, IDC_AUX);
@@ -1559,6 +1669,14 @@ void build() {
                         BS_AUTOCHECKBOX | WS_TABSTOP, x, y, wd - 8, 24,
                         IDC_TOGGLE + (int)i);
     y += 26;
+    if (i == 2) {
+      g->english_conflict_hint = mute(
+          label(kOptionsPage,
+                L"当前已启用智能音形「小写直输」辅助码，中英混输已自动暂停；切回「大写或其它」即恢复。",
+                x + 20, y, wd - 28, 20));
+      ShowWindow(g->english_conflict_hint, SW_HIDE);
+      y += 22;
+    }
   }
   y += 12;
   // 模糊音：11 对，四列（nova::kFuzzyPairs，和 Mac 版设置页同名同序）。
@@ -2010,13 +2128,25 @@ LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         return 0;
       }
-      if (id == IDC_PS_SP || id == IDC_PS_AUX) {
+      if (id == IDC_PS_SP || id == IDC_PS_AUX || id == IDC_PS_AUX_MODE ||
+          id == IDC_PS_LEAD) {
         if (HIWORD(wp) == CBN_SELCHANGE) {
           const int sel = ComboBox_GetCurSel((HWND)lp);
-          if (sel >= 0) {
-            nova::set_reg_dword(id == IDC_PS_SP ? L"NovaPSSp" : L"NovaPSAux", sel);
-            notify_server();
+          if (id == IDC_PS_SP && sel >= 0 && sel < (int)g->ps_sp_ids.size()) {
+            nova::set_ps_sp_id(u8tow(g->ps_sp_ids[sel]));
+          } else if (id == IDC_PS_AUX && sel >= 0 &&
+                     sel < (int)g->ps_aux_ids.size()) {
+            nova::set_ps_aux_id(u8tow(g->ps_aux_ids[sel]));
+          } else if (id == IDC_PS_AUX_MODE && (sel == 0 || sel == 1)) {
+            nova::set_ps_aux_mode(sel == 1 ? L"lower" : L"explicit");
+          } else if (id == IDC_PS_LEAD && sel >= 0 && sel < 4) {
+            static const wchar_t* const leads[] = {L"", L";", L"[", L"/"};
+            nova::set_ps_lead_key(leads[sel]);
           }
+          place_layout_page();
+          sync_options();
+          show_page(g->page);
+          notify_server();
         }
         return 0;
       }
@@ -2041,13 +2171,14 @@ LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         const auto& choice = g->layout_ids[id - IDC_LAYOUT];
         const bool ps = choice == "smart-phonoshape";
         if (ps) {
-          nova::set_reg_dword(L"NovaPSSp", nova::ps_sp());
-          nova::set_reg_dword(L"NovaPSAux", nova::ps_aux());
+          nova::set_ps_sp_id(nova::ps_sp_id());
+          nova::set_ps_aux_id(nova::ps_aux_id());
         } else {
           nova::set_layout(u8tow(choice).c_str());
         }
         nova::set_reg_dword(L"NovaPSActive", ps);
         place_layout_page();
+        sync_options();
         show_page(g->page);
         notify_server();
       } else if (id >= IDC_TOGGLE &&

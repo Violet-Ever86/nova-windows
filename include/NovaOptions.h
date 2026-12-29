@@ -183,6 +183,50 @@ inline DWORD ps_aux() {
   DWORD n = reg_dword(L"NovaPSAux", a == L"aux-flypy" ? 1 : a == L"aux-moqi" ? 2 : 0);
   return n < 3 ? n : 0;
 }
+inline std::wstring ps_sp_id() {
+  const std::wstring v = reg_string(L"NovaPSSpId");
+  if (!v.empty()) return v;
+  static const wchar_t* const legacy[] = {L"zrm", L"flypy", L"mspy", L"sogou"};
+  return legacy[ps_sp()];
+}
+inline void set_ps_sp_id(const std::wstring& id) {
+  set_reg_string(L"NovaPSSpId", id.c_str());
+  // 同步写兼容旧版的 4 套内置编号，降级时旧客户端仍可读。
+  DWORD legacy = id == L"flypy" ? 1 : id == L"mspy" ? 2 : id == L"sogou" ? 3 : 0;
+  set_reg_dword(L"NovaPSSp", legacy);
+}
+inline std::wstring ps_aux_id() {
+  const std::wstring v = reg_string(L"NovaPSAuxId");
+  if (!v.empty()) {
+    return v.rfind(L"aux-", 0) == 0 ? v : (L"aux-" + v);
+  }
+  static const wchar_t* const legacy[] = {L"aux-zrm", L"aux-flypy", L"aux-moqi"};
+  return legacy[ps_aux()];
+}
+inline void set_ps_aux_id(const std::wstring& id) {
+  const std::wstring norm = id.rfind(L"aux-", 0) == 0 ? id : (L"aux-" + id);
+  set_reg_string(L"NovaPSAuxId", norm.c_str());
+  DWORD legacy = norm == L"aux-flypy" ? 1 : norm == L"aux-moqi" ? 2 : 0;
+  set_reg_dword(L"NovaPSAux", legacy);
+}
+inline std::wstring ps_aux_mode() {
+  const std::wstring v = reg_string(L"NovaPSAuxMode");
+  return v == L"lower" ? L"lower" : L"explicit";
+}
+inline void set_ps_aux_mode(const std::wstring& mode) {
+  set_reg_string(L"NovaPSAuxMode", mode == L"lower" ? L"lower" : L"explicit");
+}
+inline std::wstring ps_lead_key() {
+  const std::wstring v = reg_string(L"NovaPSLeadKey");
+  return (v == L";" || v == L"[" || v == L"/") ? v : L"";
+}
+inline void set_ps_lead_key(const std::wstring& lead) {
+  const wchar_t* v = (lead == L";" || lead == L"[" || lead == L"/") ? lead.c_str() : L"";
+  set_reg_string(L"NovaPSLeadKey", v);
+}
+inline bool ps_lower_conflict_active() {
+  return ps_active() && ps_aux_mode() == L"lower";
+}
 
 // MARK: 插件开关（docs/plugins.md「开关的默认值」）
 // 只记用户动过的：HKCU\Software\Nova\NovaPluginsEnabled 下每个插件 id 一个

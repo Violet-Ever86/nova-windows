@@ -2800,6 +2800,8 @@ struct Plugin {
   fs::path dir;
   bool builtin = false;
   bool overrides = false;  // 用户插件，id 和某个内置插件相同（盖住了它）
+  bool uses_semicolon = false;  // 双拼插件是否占用分号键
+  bool has_candidate_annotation = false;  // 钩子插件是否声明 candidate_annotation 只读注释能力
   bool has_static_skin = false;  // 主题清单列出了 skin.yaml，供插件中心提示选装
   std::string preview_sha256;  // 仅记录主题预览图的摘要，扫描时不缓存图片
   std::vector<std::string>
@@ -2970,6 +2972,31 @@ inline Plugin make_plugin_from_manifest(
           "默认仅作备选（不抢日常首选），手选一次即由当前 App "
           "记忆提权；仅建议个人小词库或术语表开启。";
       p.settings.push_back(std::move(ps));
+    }
+  }
+  if (p.type == "shuangpin") {
+    p.uses_semicolon = (m.str("semicolon", "false") == "true");
+  } else if (p.type == "hook") {
+    std::vector<std::string> caps;
+    if (auto it = m.lists.find("capabilities"); it != m.lists.end()) {
+      caps = it->second;
+    } else if (const auto* v = m.get("capabilities")) {
+      std::string cur;
+      for (char c : *v) {
+        if (c == ',') {
+          if (!cur.empty()) caps.push_back(trim(cur));
+          cur.clear();
+        } else {
+          cur.push_back(c);
+        }
+      }
+      if (!cur.empty()) caps.push_back(trim(cur));
+    }
+    for (const auto& cap : caps) {
+      if (cap == "candidate_annotation") {
+        p.has_candidate_annotation = true;
+        break;
+      }
     }
   }
   if (p.type == "model") {
