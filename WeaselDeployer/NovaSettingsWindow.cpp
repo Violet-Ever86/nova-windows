@@ -443,7 +443,7 @@ void show_page(int page) {
     const bool show_conflict =
         page == kOptionsPage &&
         nova_store::current_layout(g->plugins) == "smart-phonoshape" &&
-        nova::ps_aux_mode() == L"lower";
+        nova::ps_effective_aux_mode() == L"lower";
     ShowWindow(g->english_conflict_hint, show_conflict ? SW_SHOW : SW_HIDE);
   }
   for (HWND r : g->layout_radios)
@@ -544,16 +544,22 @@ void place_layout_page() {
         break;
       }
     }
-    const std::wstring mode = nova::ps_aux_mode();
+    const bool is_qp = cur_sp == "quanpin";
+    const std::wstring mode = nova::ps_effective_aux_mode();
     const std::wstring lead = nova::ps_lead_key();
     const int mode_sel = mode == L"lower" ? 1 : 0;
     const int lead_sel = lead == L";" ? 1 : lead == L"[" ? 2 : lead == L"/" ? 3 : 0;
     ComboBox_SetCurSel(g->ps_sp, sp_sel);
     ComboBox_SetCurSel(g->ps_aux, aux_sel);
     ComboBox_SetCurSel(g->ps_aux_mode, mode_sel);
+    EnableWindow(g->ps_aux_mode, !is_qp);
     ComboBox_SetCurSel(g->ps_lead, lead_sel);
     EnableWindow(g->ps_lead, mode == L"explicit");
-    if (mode == L"lower") {
+    if (is_qp) {
+      SetWindowTextW(
+          g->ps_hint,
+          L"全拼固定使用「大写或其它」模式；支持声母简拼、模糊音、智能纠错、中英混输与句末反引号 ` 跨位补码。");
+    } else if (mode == L"lower") {
       SetWindowTextW(
           g->ps_hint,
           L"「小写直输」支持无引导连打辅助码；已自动暂停中英混输、简拼与纠错，切回「大写或其它」即恢复。");
@@ -568,7 +574,7 @@ void place_layout_page() {
     } else {
       SetWindowTextW(
           g->ps_hint,
-          L"「大写或其它」支持 Shift 大写、反引号 `、后置斜杠 / 与可选引导键；中英混输照常生效。");
+          L"「大写或其它」支持 Shift 大写、反引号 ` 跨位补码、后置斜杠 / 与可选引导键；中英混输、简拼与硬错键纠错照常生效。");
     }
     move(g->ps_sp, kX + 8, y, kW / 2 - 16, 200);
     move(g->ps_aux, kX + kW / 2, y, kW / 2 - 8, 200);
@@ -663,15 +669,27 @@ void rebuild_ps_choices() {
   bool has_zrm = false;
   for (const auto& p : nova_store::choices(g->plugins, "shuangpin", cur_sp)) {
     if (p.id == "zrm") has_zrm = true;
-    ComboBox_AddString(g->ps_sp, (L"双拼：" + w(p.name)).c_str());
+    ComboBox_AddString(g->ps_sp, (L"拼音：" + w(p.name)).c_str());
     g->ps_sp_ids.push_back(p.id);
     g->ps_sp_semi.push_back(p.uses_semicolon);
   }
   if (!has_zrm) {
-    ComboBox_InsertString(g->ps_sp, 0, L"双拼：自然码双拼");
+    ComboBox_InsertString(g->ps_sp, 0, L"拼音：自然码双拼");
     g->ps_sp_ids.insert(g->ps_sp_ids.begin(), "zrm");
     g->ps_sp_semi.insert(g->ps_sp_semi.begin(), false);
   }
+  // 全拼插入到经典四套双拼之后，与主方案列表顺序一致。
+  size_t qp_at = g->ps_sp_ids.size();
+  for (size_t i = g->ps_sp_ids.size(); i-- > 0;) {
+    const auto& pid = g->ps_sp_ids[i];
+    if (pid == "zrm" || pid == "flypy" || pid == "mspy" || pid == "sogou") {
+      qp_at = i + 1;
+      break;
+    }
+  }
+  ComboBox_InsertString(g->ps_sp, (int)qp_at, L"拼音：全拼");
+  g->ps_sp_ids.insert(g->ps_sp_ids.begin() + (ptrdiff_t)qp_at, "quanpin");
+  g->ps_sp_semi.insert(g->ps_sp_semi.begin() + (ptrdiff_t)qp_at, false);
   ComboBox_ResetContent(g->ps_aux);
   g->ps_aux_ids.clear();
   bool has_aux_zrm = false;
@@ -1524,7 +1542,7 @@ void restart_nova_server() {
 void sync_options() {
   const bool english_paused =
       nova_store::current_layout(g->plugins) == "smart-phonoshape" &&
-      nova::ps_aux_mode() == L"lower";
+      nova::ps_effective_aux_mode() == L"lower";
   for (size_t i = 0; i < std::size(g->toggles); ++i) {
     Button_SetCheck(g->toggles[i], nova::toggle(nova::kToggles[i])
                                        ? BST_CHECKED

@@ -1382,15 +1382,18 @@ void RimeWithWeaselHandler::_NovaResolveLayout() {
         if (p.id == "aux-zrm") aux_zrm = &p;
       }
     }
+    const bool sp_is_qp = want_sp == "quanpin";
     const auto* sp_use = sp_hit ? sp_hit : sp_zrm;
     const auto* aux_use = aux_hit ? aux_hit : aux_zrm;
-    m_nova_ps_sp = sp_use ? sp_use->id : "zrm";
-    m_nova_ps_sp_dir = sp_use ? NovaLuaPath(sp_use->dir) : "";
-    sp_uses_semi = sp_use ? sp_use->uses_semicolon
-                          : (m_nova_ps_sp == "mspy" || m_nova_ps_sp == "sogou");
+    m_nova_ps_sp = sp_is_qp ? "quanpin" : (sp_use ? sp_use->id : "zrm");
+    m_nova_ps_sp_dir = (!sp_is_qp && sp_use) ? NovaLuaPath(sp_use->dir) : "";
+    sp_uses_semi = sp_is_qp
+                       ? false
+                       : (sp_use ? sp_use->uses_semicolon
+                                 : (m_nova_ps_sp == "mspy" || m_nova_ps_sp == "sogou"));
     m_nova_ps_aux = aux_use ? aux_use->id : "aux-zrm";
     m_nova_ps_aux_dir = aux_use ? NovaLuaPath(aux_use->dir) : "";
-    m_nova_ps_aux_mode = wtou8(ps_mode_pref);
+    m_nova_ps_aux_mode = sp_is_qp ? "explicit" : wtou8(ps_mode_pref);
     const std::string lead = wtou8(ps_lead_pref);
     m_nova_ps_lead =
         (m_nova_ps_aux_mode == "explicit" && !(lead == ";" && sp_uses_semi))

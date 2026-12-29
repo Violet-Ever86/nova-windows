@@ -224,8 +224,11 @@ inline void set_ps_lead_key(const std::wstring& lead) {
   const wchar_t* v = (lead == L";" || lead == L"[" || lead == L"/") ? lead.c_str() : L"";
   set_reg_string(L"NovaPSLeadKey", v);
 }
+inline std::wstring ps_effective_aux_mode() {
+  return ps_sp_id() == L"quanpin" ? L"explicit" : ps_aux_mode();
+}
 inline bool ps_lower_conflict_active() {
-  return ps_active() && ps_aux_mode() == L"lower";
+  return ps_active() && ps_effective_aux_mode() == L"lower";
 }
 
 // MARK: 插件开关（docs/plugins.md「开关的默认值」）
