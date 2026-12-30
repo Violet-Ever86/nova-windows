@@ -60,6 +60,7 @@ enum : int {
   IDC_SWITCH_KEY =
       175,  // 中英切换键下拉框，选项顺序同 nova_switch_key::kPresets
   IDC_STYLE_INFO = 176,  // 176、177：整句输入风格的「说明」按钮
+  IDC_CANDIDATE_COUNT = 178,  // 每页候选词数量下拉框（3–9，默认 8）
   IDC_INFERENCE_BACKEND = 182,
   IDC_BACKEND_RESTART = 183,
   IDC_OPEN_GITHUB = 184,
@@ -156,6 +157,7 @@ struct Window {
   std::vector<std::string> algebra_ids;
   bool algebra_more = false;  // 超过 8 个：只列前 4 个，第二行是提示
   HWND inline_candidate = NULL, caps_shift = NULL, phrases_alt = NULL;
+  HWND candidate_count = NULL;
   HWND switch_key = NULL, switch_key_status = NULL;
   HWND input_style[2] = {};
   HWND auto_fix = NULL, auto_fix_label = NULL, auto_fix_note = NULL;
@@ -1565,6 +1567,12 @@ void sync_options() {
                   nova::inline_candidate() == 1 ? BST_CHECKED : BST_UNCHECKED);
   Button_SetCheck(g->caps_shift,
                   nova::caps_shift_to_chinese() ? BST_CHECKED : BST_UNCHECKED);
+  if (g->candidate_count) {
+    const DWORD count = nova::candidate_count();
+    const int idx =
+        (count >= 3 && count <= 9) ? static_cast<int>(count - 3) : 5;
+    ComboBox_SetCurSel(g->candidate_count, idx);
+  }
   if (g->phrases_alt)
     Button_SetCheck(g->phrases_alt, nova::phrases_mode() == L"alt"
                                         ? BST_CHECKED
@@ -1762,7 +1770,20 @@ void build() {
   g->caps_shift = add(
       kOptionsPage, L"BUTTON", L"大写锁定时单按 Shift：关掉大写锁定，切回中文",
       BS_AUTOCHECKBOX | WS_TABSTOP, x, y, wd, 24, IDC_CAPS_SHIFT);
-  y += 30;
+  y += 28;
+  label(kOptionsPage, L"每页候选词数量", x, y + 3, 108, 20);
+  g->candidate_count = add(
+      kOptionsPage, WC_COMBOBOXW, L"",
+      CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP | WS_GROUP, x + 112, y, 148,
+      200, IDC_CANDIDATE_COUNT);
+  for (DWORD n = 3; n <= 9; ++n) {
+    const std::wstring text =
+        (n == 8) ? L"8（默认）" : std::to_wstring(n);
+    ComboBox_AddString(g->candidate_count, text.c_str());
+  }
+  mute(label(kOptionsPage, L"默认 8，支持 3–9（立即生效）", x + 270, y + 3,
+             wd - 270, 20));
+  y += 34;
   divider(kOptionsPage, x, y, wd);
   y += 12;
   label(kOptionsPage, L"中英切换键", x, y + 3, 88, 20);
@@ -2120,6 +2141,16 @@ LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         const int sel = ComboBox_GetCurSel(g->auto_fix);
         if (sel >= 0 && sel < (int)std::size(kAutoFixChoices)) {
           nova::set_auto_fix_chars(kAutoFixChoices[sel].chars);
+          notify_server();
+        }
+        return 0;
+      }
+      if (id == IDC_CANDIDATE_COUNT) {
+        if (HIWORD(wp) != CBN_SELCHANGE)
+          break;
+        const int sel = ComboBox_GetCurSel(g->candidate_count);
+        if (sel >= 0 && sel <= 6) {
+          nova::set_candidate_count(static_cast<DWORD>(sel + 3));
           notify_server();
         }
         return 0;

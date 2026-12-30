@@ -634,6 +634,25 @@ inline void set_overview_mode(const std::wstring& mode) {
   set_reg_string(L"NovaOverviewMode", v);
 }
 
+// 每页最大候选词数量（对应 Mac 版 NovaOptions.candidateCount），设给会话属性
+// nova_candidate_count：默认 8，钳制在 3..9 之间。
+inline DWORD candidate_count() {
+  const DWORD v = reg_dword(L"NovaCandidateCount", 8);
+  if (v < 3)
+    return 3;
+  if (v > 9)
+    return 9;
+  return v;
+}
+
+inline void set_candidate_count(DWORD count) {
+  if (count < 3)
+    count = 3;
+  else if (count > 9)
+    count = 9;
+  set_reg_dword(L"NovaCandidateCount", count);
+}
+
 // 自定义短语默认位置（对应 Mac 版 NovaOptions.phrasesMode），设给会话属性
 // nova_phrases_mode：top（默认置顶，适合快速输入）| alt（排在常用字后，挂树备选）。
 inline std::wstring phrases_mode() {

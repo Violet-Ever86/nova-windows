@@ -1003,6 +1003,8 @@ void RimeWithWeaselHandler::_ApplyNovaOptions(RimeSessionId session_id) {
                          m_nova_lm_reranker_weight.c_str());
   rime_api->set_property(session_id, "nova_overview_mode",
                          wtou8(nova::overview_mode()).c_str());
+  rime_api->set_property(session_id, "nova_candidate_count",
+                         std::to_string(nova::candidate_count()).c_str());
   rime_api->set_property(session_id, "nova_phrases_mode",
                          wtou8(nova::phrases_mode()).c_str());
   rime_api->set_property(session_id, "nova_lm_input_style",
@@ -1298,7 +1300,6 @@ void RimeWithWeaselHandler::_NovaResolveLayout() {
   // NovaOptions.migrateFuzzyPlugins 一样）。
   const bool migrate_fuzzy = !nova::reg_dword(L"NovaFuzzyMigrated", 0);
   const auto scanned = nova_plugins::scan(builtin, user, &enabled_map);
-  std::string ps_annotation_hooks;
   bool has_engine_phonoshape = false;
   bool has_engine_classic = false;
   for (const auto& p : scanned) {
@@ -1319,11 +1320,6 @@ void RimeWithWeaselHandler::_NovaResolveLayout() {
       if (!m_nova_hooks.empty())
         m_nova_hooks += '\n';
       m_nova_hooks += hpath;
-      if (p.has_candidate_annotation) {
-        if (!ps_annotation_hooks.empty())
-          ps_annotation_hooks += '\n';
-        ps_annotation_hooks += hpath;
-      }
     } else if (p.type == "phrase") {
       if (!m_nova_phrases_dirs.empty())
         m_nova_phrases_dirs += '\n';
@@ -1392,8 +1388,7 @@ void RimeWithWeaselHandler::_NovaResolveLayout() {
   }
   if (ps_engine) {
     m_nova_layout_type = "phonoshape";
-    // 音形通道仅放行只读候选注释钩子，屏蔽其他改候选钩子；keymap 与 algebra 规则正常下发。
-    m_nova_hooks = ps_annotation_hooks;
+    // 2.0 与 1.0 统一由 nova_hooks.lua 隔离冲突旧钩子，宿主下发全部已启用钩子目录。
     const bool sp_is_qp = (m_nova_layout == "quanpin");
     m_nova_ps_sp = m_nova_layout;
     m_nova_ps_sp_dir = m_nova_layout_dir;

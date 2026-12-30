@@ -890,7 +890,7 @@ struct Check {
 
   static bool supports_capability(const std::string& value) {
     static const std::unordered_set<std::string> kCaps = {
-        "candidate_annotation", "navigation", "capture_keys", "clear_composition", "override_empty_tree", "toggle_mode",
+        "candidate_annotation", "candidate_column", "navigation", "capture_keys", "clear_composition", "override_empty_tree", "toggle_mode",
         "transform_text"};
     return kCaps.count(value) != 0;
   }
@@ -3444,8 +3444,12 @@ inline ImportResult install_folder(
   r.problems = f.errors;
   r.problems.insert(r.problems.end(), check.errors.begin(), check.errors.end());
   const std::string id = check.manifest.str("id");
+  const std::string type = check.manifest.str("type");
+  if (type == "engine") {
+    r.problems.push_back(u8"当前版本暂不支持导入外部输入引擎插件");
+  }
   for (const auto& old : builtins)
-    if (old.builtin && old.id == id && old.type != check.manifest.str("type")) {
+    if (old.builtin && old.id == id && old.type != type) {
       r.problems.push_back(u8"和内置的「" + old.name + u8"」同 id，类型却不同");
       break;
     }
