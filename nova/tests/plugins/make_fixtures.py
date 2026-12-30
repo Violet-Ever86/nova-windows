@@ -376,3 +376,11 @@ declaration = "sp\tzrm\tflypy\tmspy\tsogou\naux\tzrm\tflypy\tmoqi\ndefault\tzrm\
 make("smart-phonoshape", ps, {"phonoshape.tsv": declaration})
 make("bad-shape", ps, {"phonoshape.tsv": declaration.replace("moqi", "custom")})
 make("shape-script", ps, {"phonoshape.tsv": declaration, "hook.lua": "return {}"})
+
+# 输入引擎只允许内置两套固定声明，不包含代码、settings 或其他文件。
+eng_ps = base_m("engine-phonoshape", "engine")
+eng_cl = base_m("engine-classic", "engine")
+make("engine-phonoshape", eng_ps, {"engine.tsv": "engine\tphonoshape\n"})
+make("engine-classic", eng_cl, {"engine.tsv": "engine\tclassic\n"})
+make("bad-engine", base_m("bad-engine", "engine"), {"engine.tsv": "engine\tcustom\n"})
+make("engine-script", eng_ps, {"engine.tsv": "engine\tphonoshape\n", "hook.lua": "return {}"})

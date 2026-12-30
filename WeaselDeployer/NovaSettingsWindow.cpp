@@ -46,8 +46,7 @@ enum : int {
   IDC_PHRASE_HOTKEY_RESET = 147,
   IDC_IMPORT_PHRASES = 148,
   IDC_PHRASES_ALT = 149,
-  IDC_PS_SP = 163,
-  IDC_PS_AUX = 164,
+  IDC_ENGINE = 163,
   IDC_PS_AUX_MODE = 165,
   IDC_PS_LEAD = 166,
   IDC_AUX = 160,
@@ -131,14 +130,13 @@ struct Window {
   std::vector<np::Plugin> plugins;  // 最近一次 scan 的结果
   DWORD last_plugins_gen = 0;
 
-  // 输入方式：打法单选（跟着插件变，不放进 pages）、辅助码下拉框和进度。
+  // 输入方式：顶部拼音引擎、唯一打法单选（跟着插件变，不放进 pages）、唯一辅助码下拉框和进度。
+  HWND engine_title = NULL, engine_combo = NULL, table_hint = NULL;
+  std::vector<std::string> engine_ids;
   HWND layout_title = NULL;
   std::vector<HWND> layout_radios;
   std::vector<std::string> layout_ids;
-  HWND ps_sp = NULL, ps_aux = NULL, ps_aux_mode = NULL, ps_lead = NULL,
-       ps_hint = NULL;
-  std::vector<std::string> ps_sp_ids, ps_aux_ids;
-  std::vector<bool> ps_sp_semi;
+  HWND ps_aux_mode = NULL, ps_lead = NULL, ps_hint = NULL;
   HWND layout_hint = NULL, aux_title = NULL, aux_desc = NULL, aux = NULL;
   std::vector<std::string> aux_ids;
   HWND progress = NULL, status = NULL;
@@ -418,6 +416,23 @@ void place_style() {
   InvalidateRect(g->hwnd, NULL, TRUE);
 }
 
+bool is_table_layout() {
+  const std::string cur = nova_store::current_layout(g->plugins);
+  return nova_store::find(g->plugins, cur, "table") != nullptr;
+}
+
+bool is_phonoshape_engine() {
+  return !is_table_layout() &&
+         nova_store::active_engine(g->plugins) == "engine-phonoshape";
+}
+
+bool ps_lower_active() {
+  const std::string cur = nova_store::current_layout(g->plugins);
+  return !is_table_layout() &&
+         nova_store::active_engine(g->plugins) == "engine-phonoshape" &&
+         cur != "quanpin" && nova::ps_aux_mode() == L"lower";
+}
+
 void show_page(int page) {
   g->page = page;
   // 页签是自绘按钮，选中的那个样子不同，切页时全部重画。
@@ -427,27 +442,26 @@ void show_page(int page) {
   for (int p = 0; p < kPageCount; ++p)
     for (HWND c : g->pages[p])
       ShowWindow(c, p == page ? SW_SHOW : SW_HIDE);
-  const bool ps = page == kLayoutPage &&
-                  nova_store::current_layout(g->plugins) == "smart-phonoshape";
-  ShowWindow(g->ps_sp, ps ? SW_SHOW : SW_HIDE);
-  ShowWindow(g->ps_aux, ps ? SW_SHOW : SW_HIDE);
+  const bool on_layout = (page == kLayoutPage);
+  const bool table = on_layout && is_table_layout();
+  const bool ps = on_layout && is_phonoshape_engine();
+  ShowWindow(g->table_hint, table ? SW_SHOW : SW_HIDE);
   ShowWindow(g->ps_aux_mode, ps ? SW_SHOW : SW_HIDE);
   ShowWindow(g->ps_lead, ps ? SW_SHOW : SW_HIDE);
   ShowWindow(g->ps_hint, ps ? SW_SHOW : SW_HIDE);
-  if (ps) {
-    // 这里的辅助码选择器只改变音形方案，原方案的词库无需重编。
-    for (HWND c : {g->layout_div_aux, g->aux_title, g->aux_desc, g->aux})
+  if (table) {
+    for (HWND c :
+         {g->layout_div_aux, g->aux_title, g->aux_desc, g->aux, g->status})
       ShowWindow(c, SW_HIDE);
   }
   if (g->english_conflict_hint) {
-    const bool show_conflict =
-        page == kOptionsPage &&
-        nova_store::current_layout(g->plugins) == "smart-phonoshape" &&
-        nova::ps_effective_aux_mode() == L"lower";
-    ShowWindow(g->english_conflict_hint, show_conflict ? SW_SHOW : SW_HIDE);
+    const bool show_lower_hint =
+        page == kOptionsPage && ps_lower_active() &&
+        nova::toggle(nova::kToggles[2]);
+    ShowWindow(g->english_conflict_hint, show_lower_hint ? SW_SHOW : SW_HIDE);
   }
   for (HWND r : g->layout_radios)
-    ShowWindow(r, page == kLayoutPage ? SW_SHOW : SW_HIDE);
+    ShowWindow(r, on_layout ? SW_SHOW : SW_HIDE);
   for (size_t i = 0; i < std::size(g->algebra_boxes); ++i)
     if (g->algebra_boxes[i])
       ShowWindow(g->algebra_boxes[i],
@@ -459,7 +473,7 @@ void show_page(int page) {
         page == kOptionsPage && (g->algebra_ids.empty() || g->algebra_more)
             ? SW_SHOW
             : SW_HIDE);
-  if (page == kLayoutPage && !g->showing_progress) {
+  if (on_layout && (!g->showing_progress || table || ps)) {
     ShowWindow(g->progress, SW_HIDE);
     for (HWND s : g->stages)
       ShowWindow(s, SW_HIDE);
@@ -511,14 +525,16 @@ std::vector<LayoutItem> layout_items() {
     items.push_back(
         {p.id,
          w(p.name) + (p.description.empty() ? L"" : L"　" + w(p.description))});
-  for (const auto& p : nova_store::choices(g->plugins, "phonoshape", current))
-    items.push_back({p.id, w(p.name) + L"　" + w(p.description)});
   return items;
 }
 
-// 按现在的单选个数重新排「输入方式」页上的控件。
+// 按现在的单选个数与当前引擎/方案重新排「输入方式」页上的控件。
 void place_layout_page() {
   int y = kTop;
+  move(g->engine_title, kX, y, kW, 20);
+  y += 24;
+  move(g->engine_combo, kX + 8, y, 250, 200);
+  y += 32;
   move(g->layout_title, kX, y, kW, 20);
   y += 26;
   for (HWND r : g->layout_radios) {
@@ -526,86 +542,92 @@ void place_layout_page() {
     y += 24;
   }
   y += 4;
-  if (nova_store::current_layout(g->plugins) == "smart-phonoshape") {
-    const std::string cur_sp = wtou8(nova::ps_sp_id());
-    const std::string cur_aux = wtou8(nova::ps_aux_id());
-    int sp_sel = 0, aux_sel = 0;
-    bool sp_semi = false;
-    for (size_t i = 0; i < g->ps_sp_ids.size(); ++i) {
-      if (g->ps_sp_ids[i] == cur_sp) {
-        sp_sel = (int)i;
-        sp_semi = i < g->ps_sp_semi.size() && g->ps_sp_semi[i];
-        break;
-      }
-    }
-    for (size_t i = 0; i < g->ps_aux_ids.size(); ++i) {
-      if (g->ps_aux_ids[i] == cur_aux) {
-        aux_sel = (int)i;
-        break;
-      }
-    }
-    const bool is_qp = cur_sp == "quanpin";
-    const std::wstring mode = nova::ps_effective_aux_mode();
-    const std::wstring lead = nova::ps_lead_key();
-    const int mode_sel = mode == L"lower" ? 1 : 0;
-    const int lead_sel = lead == L";" ? 1 : lead == L"[" ? 2 : lead == L"/" ? 3 : 0;
-    ComboBox_SetCurSel(g->ps_sp, sp_sel);
-    ComboBox_SetCurSel(g->ps_aux, aux_sel);
-    ComboBox_SetCurSel(g->ps_aux_mode, mode_sel);
-    EnableWindow(g->ps_aux_mode, !is_qp);
-    ComboBox_SetCurSel(g->ps_lead, lead_sel);
-    EnableWindow(g->ps_lead, mode == L"explicit");
-    if (is_qp) {
-      SetWindowTextW(
-          g->ps_hint,
-          L"全拼固定使用「大写或其它」模式；支持声母简拼、模糊音、智能纠错、中英混输与句末反引号 ` 跨位补码。");
-    } else if (mode == L"lower") {
-      SetWindowTextW(
-          g->ps_hint,
-          L"「小写直输」支持无引导连打辅助码；已自动暂停中英混输、简拼与纠错，切回「大写或其它」即恢复。");
-    } else if (lead == L";" && sp_semi) {
-      SetWindowTextW(
-          g->ps_hint,
-          L"当前双拼占用分号键，已自动避让分号引导；仍支持 Shift 大写、反引号 ` 与后置斜杠 /。");
-    } else if (lead == L"/") {
-      SetWindowTextW(
-          g->ps_hint,
-          L"前置斜杠 / 引导已启用（自动停用后置斜杠确认）；同时支持 Shift 大写、反引号 ` 与中英混输。");
-    } else {
-      SetWindowTextW(
-          g->ps_hint,
-          L"「大写或其它」支持 Shift 大写、反引号 ` 跨位补码、后置斜杠 / 与可选引导键；中英混输、简拼与硬错键纠错照常生效。");
-    }
-    move(g->ps_sp, kX + 8, y, kW / 2 - 16, 200);
-    move(g->ps_aux, kX + kW / 2, y, kW / 2 - 8, 200);
-    y += 30;
-    move(g->ps_aux_mode, kX + 8, y, kW / 2 - 16, 200);
-    move(g->ps_lead, kX + kW / 2, y, kW / 2 - 8, 200);
-    y += 30;
-    const int ps_hint_h = measure_label_dip(g->ps_hint, kW - 8, 36);
-    move(g->ps_hint, kX + 8, y, kW - 8, ps_hint_h);
-    y += ps_hint_h + 6;
-  }
   const int layout_hint_h = measure_label_dip(g->layout_hint, kW, 38);
   move(g->layout_hint, kX, y, kW, layout_hint_h);
   y += layout_hint_h + 6;
-  move(g->layout_div_aux, kX, y, kW, 1);
-  y += 10;
-  move(g->aux_title, kX, y, kW, 20);
-  y += 24;
-  const int aux_desc_h = measure_label_dip(g->aux_desc, kW, 38);
-  move(g->aux_desc, kX, y, kW, aux_desc_h);
-  y += aux_desc_h + 6;
-  move(g->aux, kX + 8, y, 250, 300);
-  y += 34;
-  move(g->progress, kX, y, kW, 14);
-  y += 22;
-  for (int i = 0; i < nova_aux::kStageCount; ++i)
-    move(g->stages[i], kX + 8 + (i % 3) * 168, y + (i / 3) * 22, 160, 20);
-  y += 48;
-  const int status_h = measure_label_dip(g->status, kW, 38);
-  move(g->status, kX, y, kW, status_h);
-  y += status_h + 4;
+  const std::string cur_layout = nova_store::current_layout(g->plugins);
+  const bool table = is_table_layout();
+  const bool ps = is_phonoshape_engine();
+  if (table) {
+    const int th = measure_label_dip(g->table_hint, kW, 36);
+    move(g->table_hint, kX, y, kW, th);
+    y += th + 6;
+  } else {
+    move(g->layout_div_aux, kX, y, kW, 1);
+    y += 10;
+    move(g->aux_title, kX, y, kW, 20);
+    y += 24;
+    if (ps) {
+      SetWindowTextW(
+          g->aux_desc,
+          L"输入法引擎 2.0 下切换辅助码即时生效，无需重新编译词库；全拼也能用（niRE、ni`re 都是「你」）。");
+    } else {
+      SetWindowTextW(
+          g->aux_desc,
+          L"音节后打两个大写字母筛字，全拼也能用（niRE、ni`re 都是「你」）。"
+          L"换了以后要在本机重新编译一次词库，约一分钟，期间照常打字。");
+    }
+    const int aux_desc_h = measure_label_dip(g->aux_desc, kW, 38);
+    move(g->aux_desc, kX, y, kW, aux_desc_h);
+    y += aux_desc_h + 6;
+    move(g->aux, kX + 8, y, 250, 300);
+    y += 34;
+    if (ps) {
+      const bool is_qp = cur_layout == "quanpin";
+      bool sp_semi = false;
+      if (!is_qp && cur_layout != "zrm") {
+        if (const auto* sp_p =
+                nova_store::find(g->plugins, cur_layout, "shuangpin"))
+          sp_semi = sp_p->uses_semicolon;
+      }
+      const std::wstring mode =
+          is_qp ? std::wstring(L"explicit") : nova::ps_aux_mode();
+      const std::wstring lead = nova::ps_lead_key();
+      const int mode_sel = mode == L"lower" ? 1 : 0;
+      const int lead_sel =
+          lead == L";" ? 1 : lead == L"[" ? 2 : lead == L"/" ? 3 : 0;
+      ComboBox_SetCurSel(g->ps_aux_mode, mode_sel);
+      EnableWindow(g->ps_aux_mode, !is_qp);
+      ComboBox_SetCurSel(g->ps_lead, lead_sel);
+      EnableWindow(g->ps_lead, mode == L"explicit");
+      if (is_qp) {
+        SetWindowTextW(
+            g->ps_hint,
+            L"全拼固定使用「大写或其它」模式；支持声母简拼、模糊音、智能纠错、中英混输与句末反引号 ` 跨位补码。");
+      } else if (mode == L"lower") {
+        SetWindowTextW(
+            g->ps_hint,
+            L"「小写直输」支持无引导连打辅助码；中英混输支持大写/驼峰、5 字母以上英文与强语境缩写直出，3–4 字母小写优先辅码与中文（简拼与纠错暂停）。");
+      } else if (lead == L";" && sp_semi) {
+        SetWindowTextW(
+            g->ps_hint,
+            L"当前双拼占用分号键，已自动避让分号引导；仍支持 Shift 大写、反引号 ` 与后置斜杠 /。");
+      } else if (lead == L"/") {
+        SetWindowTextW(
+            g->ps_hint,
+            L"前置斜杠 / 引导已启用（自动停用后置斜杠确认）；同时支持 Shift 大写、反引号 ` 与中英混输。");
+      } else {
+        SetWindowTextW(
+            g->ps_hint,
+            L"「大写或其它」支持 Shift 大写、反引号 ` 跨位补码、后置斜杠 / 与可选引导键；中英混输、简拼与硬错键纠错照常生效。");
+      }
+      move(g->ps_aux_mode, kX + 8, y, kW / 2 - 16, 200);
+      move(g->ps_lead, kX + kW / 2, y, kW / 2 - 8, 200);
+      y += 30;
+      const int ps_hint_h = measure_label_dip(g->ps_hint, kW - 8, 36);
+      move(g->ps_hint, kX + 8, y, kW - 8, ps_hint_h);
+      y += ps_hint_h + 6;
+    } else if (g->showing_progress) {
+      move(g->progress, kX, y, kW, 14);
+      y += 22;
+      for (int i = 0; i < nova_aux::kStageCount; ++i)
+        move(g->stages[i], kX + 8 + (i % 3) * 168, y + (i / 3) * 22, 160, 20);
+      y += 48;
+    }
+    const int status_h = measure_label_dip(g->status, kW, 24);
+    move(g->status, kX, y, kW, status_h);
+    y += status_h + 4;
+  }
   move(g->layout_div_manage, kX, y, kW, 1);
   y += 10;
   const int manage_hint_h = measure_label_dip(g->manage_hint, kW, 38);
@@ -614,6 +636,28 @@ void place_layout_page() {
   move(g->manage, kX, y, 136, 28);
   y += 28;
   ensure_window_height_dip(y);
+}
+
+void rebuild_engines() {
+  const std::string active = nova_store::active_engine(g->plugins);
+  ComboBox_ResetContent(g->engine_combo);
+  g->engine_ids.clear();
+  int selected = -1;
+  for (const auto& p : nova_store::usable(g->plugins, "engine")) {
+    ComboBox_AddString(g->engine_combo, w(p.name).c_str());
+    if (p.id == active)
+      selected = (int)g->engine_ids.size();
+    g->engine_ids.push_back(p.id);
+  }
+  if (g->engine_ids.empty()) {
+    ComboBox_AddString(g->engine_combo, L"输入法引擎 2.0");
+    ComboBox_AddString(g->engine_combo, L"输入法引擎 1.0");
+    g->engine_ids = {"engine-phonoshape", "engine-classic"};
+    selected = (active == "engine-classic") ? 1 : 0;
+  }
+  if (selected < 0)
+    selected = 0;
+  ComboBox_SetCurSel(g->engine_combo, selected);
 }
 
 void rebuild_layouts() {
@@ -660,50 +704,6 @@ void rebuild_aux() {
   ComboBox_SetCurSel(g->aux, selected);
 }
 
-void rebuild_ps_choices() {
-  const std::string cur_sp = wtou8(nova::ps_sp_id());
-  const std::string cur_aux = wtou8(nova::ps_aux_id());
-  ComboBox_ResetContent(g->ps_sp);
-  g->ps_sp_ids.clear();
-  g->ps_sp_semi.clear();
-  bool has_zrm = false;
-  for (const auto& p : nova_store::choices(g->plugins, "shuangpin", cur_sp)) {
-    if (p.id == "zrm") has_zrm = true;
-    ComboBox_AddString(g->ps_sp, (L"拼音：" + w(p.name)).c_str());
-    g->ps_sp_ids.push_back(p.id);
-    g->ps_sp_semi.push_back(p.uses_semicolon);
-  }
-  if (!has_zrm) {
-    ComboBox_InsertString(g->ps_sp, 0, L"拼音：自然码双拼");
-    g->ps_sp_ids.insert(g->ps_sp_ids.begin(), "zrm");
-    g->ps_sp_semi.insert(g->ps_sp_semi.begin(), false);
-  }
-  // 全拼插入到经典四套双拼之后，与主方案列表顺序一致。
-  size_t qp_at = g->ps_sp_ids.size();
-  for (size_t i = g->ps_sp_ids.size(); i-- > 0;) {
-    const auto& pid = g->ps_sp_ids[i];
-    if (pid == "zrm" || pid == "flypy" || pid == "mspy" || pid == "sogou") {
-      qp_at = i + 1;
-      break;
-    }
-  }
-  ComboBox_InsertString(g->ps_sp, (int)qp_at, L"拼音：全拼");
-  g->ps_sp_ids.insert(g->ps_sp_ids.begin() + (ptrdiff_t)qp_at, "quanpin");
-  g->ps_sp_semi.insert(g->ps_sp_semi.begin() + (ptrdiff_t)qp_at, false);
-  ComboBox_ResetContent(g->ps_aux);
-  g->ps_aux_ids.clear();
-  bool has_aux_zrm = false;
-  for (const auto& p : nova_store::choices(g->plugins, "aux", cur_aux)) {
-    if (p.id == "aux-zrm") has_aux_zrm = true;
-    ComboBox_AddString(g->ps_aux, (L"辅助码：" + w(p.name)).c_str());
-    g->ps_aux_ids.push_back(p.id);
-  }
-  if (!has_aux_zrm) {
-    ComboBox_InsertString(g->ps_aux, 0, L"辅助码：自然码形码");
-    g->ps_aux_ids.insert(g->ps_aux_ids.begin(), "aux-zrm");
-  }
-}
-
 // 「模糊音」下面的自定义规则插件开关：名字、开没开；没装时一句提示，超过 8
 // 个时提示其余的去插件中心开关。
 void sync_algebra() {
@@ -741,6 +741,7 @@ void sync_algebra() {
 }
 
 void set_busy(bool busy) {
+  EnableWindow(g->engine_combo, !busy);
   EnableWindow(g->aux, !busy);
   EnableWindow(g->reload, !busy);
   if (g->switch_key)
@@ -753,13 +754,13 @@ std::wstring seconds(double s) {
   return buf;
 }
 
-// 刷新「输入方式」里的打法与辅助码列表。
+// 刷新「输入方式」里的引擎、打法与辅助码列表。
 void refresh_all() {
   g->last_plugins_gen = nova::plugins_gen();
   g->plugins = nova_store::scan();
+  rebuild_engines();
   rebuild_layouts();
   rebuild_aux();
-  rebuild_ps_choices();
   sync_algebra();
   place_layout_page();
   show_page(g->page);
@@ -833,6 +834,7 @@ void start_aux(const std::string& id, bool force = false) {
   g->reloading = false;
   g->building = id;
   set_busy(true);
+  place_layout_page();
   SendMessageW(g->progress, PBM_SETPOS, 0, 0);
   if (g->page == kLayoutPage) {
     ShowWindow(g->progress, SW_SHOW);
@@ -1540,19 +1542,19 @@ void restart_nova_server() {
 }
 
 void sync_options() {
-  const bool english_paused =
-      nova_store::current_layout(g->plugins) == "smart-phonoshape" &&
-      nova::ps_effective_aux_mode() == L"lower";
+  const bool show_lower_hint =
+      ps_lower_active() && nova::toggle(nova::kToggles[2]);
   for (size_t i = 0; i < std::size(g->toggles); ++i) {
     Button_SetCheck(g->toggles[i], nova::toggle(nova::kToggles[i])
                                        ? BST_CHECKED
                                        : BST_UNCHECKED);
     if (i == 2)
-      EnableWindow(g->toggles[i], !english_paused);
+      EnableWindow(g->toggles[i], TRUE);
   }
   if (g->english_conflict_hint)
     ShowWindow(g->english_conflict_hint,
-               (g->page == kOptionsPage && english_paused) ? SW_SHOW : SW_HIDE);
+               (g->page == kOptionsPage && show_lower_hint) ? SW_SHOW
+                                                            : SW_HIDE);
   for (size_t i = 0; i < std::size(g->fuzzy); ++i)
     Button_SetCheck(g->fuzzy[i], nova::fuzzy_pair(nova::kFuzzyPairs[i].id)
                                      ? BST_CHECKED
@@ -1623,17 +1625,25 @@ void build() {
 
   const int x = kX, top = kTop, wd = kW;
 
-  // 输入方式：打法（开着的双拼插件和全拼）、辅助码（开着的辅助码插件），更多方案在「插件」页打开。
-  // 位置由 place_layout_page 按打法的个数排。
-  g->layout_title = label(kLayoutPage, L"打法", x, top, wd, 20, true);
+  // 输入方式：顶部拼音引擎、唯一打法列表、唯一辅助码下拉与音形辅助设置。
+  // 位置由 place_layout_page 按当前状态动态排布。
+  g->engine_title = label(kLayoutPage, L"拼音引擎", x, top, wd, 20, true);
   // 页签自成一组（方向键只在页签之间走）：页签后面建的第一个控件开始新的一组。
-  SetWindowLongPtrW(g->layout_title, GWL_STYLE,
-                    GetWindowLongPtrW(g->layout_title, GWL_STYLE) | WS_GROUP);
+  SetWindowLongPtrW(g->engine_title, GWL_STYLE,
+                    GetWindowLongPtrW(g->engine_title, GWL_STYLE) | WS_GROUP);
+  g->engine_combo = add(kLayoutPage, WC_COMBOBOXW, L"",
+                        CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, x + 8, top,
+                        250, 200, IDC_ENGINE);
+  g->layout_title = label(kLayoutPage, L"打法", x, top, wd, 20, true);
   g->layout_hint = mute(label(kLayoutPage,
                               L"马上生效。双拼和全拼学到的词互通，切换不会丢。"
                               L"托盘菜单「输入方式」里也能换"
                               L"自然码、小鹤、微软、搜狗和全拼。",
                               x, top, wd, 40));
+  g->table_hint = mute(
+      label(kLayoutPage,
+            L"当前已选择纯形码方案，将优先使用独立码表引擎（拼音引擎与辅助码设置不参与纯形码）。",
+            x, top, wd, 36));
   g->layout_div_aux = divider(kLayoutPage, x, top, wd);
   g->aux_title = label(kLayoutPage, L"辅助码", x, top, wd, 20, true);
   g->aux_desc = mute(
@@ -1641,10 +1651,6 @@ void build() {
             L"音节后打两个大写字母筛字，全拼也能用（niRE、ni`re 都是「你」）。"
             L"换了以后要在本机重新编译一次词库，约一分钟，期间照常打字。",
             x, top, wd, 40));
-  g->ps_sp = add(kLayoutPage, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP,
-                 x, top, 200, 200, IDC_PS_SP);
-  g->ps_aux = add(kLayoutPage, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP,
-                  x, top, 200, 200, IDC_PS_AUX);
   g->ps_aux_mode = add(kLayoutPage, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_TABSTOP,
                        x, top, 200, 200, IDC_PS_AUX_MODE);
   g->ps_lead = add(kLayoutPage, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_TABSTOP,
@@ -1690,7 +1696,7 @@ void build() {
     if (i == 2) {
       g->english_conflict_hint = mute(
           label(kOptionsPage,
-                L"当前已启用智能音形「小写直输」辅助码，中英混输已自动暂停；切回「大写或其它」即恢复。",
+                L"输入法引擎 2.0「小写直输」下：支持大写/驼峰、5 字母以上英文与强语境缩写直出；3–4 字母小写优先辅码与中文。",
                 x + 20, y, wd - 28, 20));
       ShowWindow(g->english_conflict_hint, SW_HIDE);
       y += 22;
@@ -2072,6 +2078,10 @@ LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       if (LOWORD(wp) != WA_INACTIVE && g && !g->builder.running() &&
           nova::plugins_gen() != g->last_plugins_gen) {
         refresh_all();
+        if (nova_store::active_engine(g->plugins) == "engine-classic" &&
+            nova_aux::needs_rebuild()) {
+          start_aux(nova_store::current_aux(g->plugins), true);
+        }
       }
       break;
     }
@@ -2146,16 +2156,36 @@ LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         return 0;
       }
-      if (id == IDC_PS_SP || id == IDC_PS_AUX || id == IDC_PS_AUX_MODE ||
-          id == IDC_PS_LEAD) {
+      if (id == IDC_ENGINE) {
+        if (HIWORD(wp) != CBN_SELCHANGE)
+          break;
+        const int sel = ComboBox_GetCurSel(g->engine_combo);
+        if (sel >= 0 && sel < (int)g->engine_ids.size() &&
+            !g->builder.running()) {
+          const std::string& target_id = g->engine_ids[sel];
+          const auto* eng = nova_store::find(g->plugins, target_id, "engine");
+          if (eng && target_id != nova_store::active_engine(g->plugins)) {
+            if (nova_store::set_enabled(*eng, true, g->plugins)) {
+              g->last_plugins_gen = nova::plugins_gen();
+              g->plugins = nova_store::scan();
+              notify_server();
+              place_layout_page();
+              sync_options();
+              show_page(g->page);
+              if (target_id == "engine-classic" && nova_aux::needs_rebuild()) {
+                start_aux(nova_store::current_aux(g->plugins), true);
+              } else if (target_id == "engine-phonoshape") {
+                SetWindowTextW(g->status, L"");
+              }
+            }
+          }
+        }
+        return 0;
+      }
+      if (id == IDC_PS_AUX_MODE || id == IDC_PS_LEAD) {
         if (HIWORD(wp) == CBN_SELCHANGE) {
           const int sel = ComboBox_GetCurSel((HWND)lp);
-          if (id == IDC_PS_SP && sel >= 0 && sel < (int)g->ps_sp_ids.size()) {
-            nova::set_ps_sp_id(u8tow(g->ps_sp_ids[sel]));
-          } else if (id == IDC_PS_AUX && sel >= 0 &&
-                     sel < (int)g->ps_aux_ids.size()) {
-            nova::set_ps_aux_id(u8tow(g->ps_aux_ids[sel]));
-          } else if (id == IDC_PS_AUX_MODE && (sel == 0 || sel == 1)) {
+          if (id == IDC_PS_AUX_MODE && (sel == 0 || sel == 1)) {
             nova::set_ps_aux_mode(sel == 1 ? L"lower" : L"explicit");
           } else if (id == IDC_PS_LEAD && sel >= 0 && sel < 4) {
             static const wchar_t* const leads[] = {L"", L";", L"[", L"/"};
@@ -2172,8 +2202,17 @@ LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (HIWORD(wp) != CBN_SELCHANGE)
           break;
         const int sel = ComboBox_GetCurSel(g->aux);
-        if (sel >= 0 && sel < (int)g->aux_ids.size() && !g->builder.running())
-          start_aux(g->aux_ids[sel]);
+        if (sel >= 0 && sel < (int)g->aux_ids.size() && !g->builder.running()) {
+          if (nova_store::active_engine(g->plugins) == "engine-phonoshape") {
+            nova::set_aux_without_rebuild(u8tow(g->aux_ids[sel]));
+            SetWindowTextW(g->status,
+                           L"输入法引擎 2.0 下已切换辅助码，立即生效（无需重编词库）。");
+            sync_options();
+            notify_server();
+          } else {
+            start_aux(g->aux_ids[sel]);
+          }
+        }
         return 0;
       }
       if (id == IDC_VOICE_HOTKEY) {
@@ -2187,14 +2226,7 @@ LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         break;
       if (id >= IDC_LAYOUT && id < IDC_LAYOUT + (int)g->layout_ids.size()) {
         const auto& choice = g->layout_ids[id - IDC_LAYOUT];
-        const bool ps = choice == "smart-phonoshape";
-        if (ps) {
-          nova::set_ps_sp_id(nova::ps_sp_id());
-          nova::set_ps_aux_id(nova::ps_aux_id());
-        } else {
-          nova::set_layout(u8tow(choice).c_str());
-        }
-        nova::set_reg_dword(L"NovaPSActive", ps);
+        nova::set_layout(u8tow(choice).c_str());
         place_layout_page();
         sync_options();
         show_page(g->page);

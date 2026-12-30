@@ -884,7 +884,7 @@ struct Check {
   static bool supports_type(const std::string& value) {
     static const std::unordered_set<std::string> kTypes = {
         "shuangpin", "aux",  "table",   "dict",  "theme", "keymap",
-        "phrase",    "hook", "algebra", "model", "punct", "font", "voice", "phonoshape"};
+        "phrase",    "hook", "algebra", "model", "punct", "font", "voice", "phonoshape", "engine"};
     return kTypes.count(value) != 0;
   }
 
@@ -925,7 +925,7 @@ struct Check {
     if (!supports_type(type)) {
       errors.push_back(
           u8"type 只能是 shuangpin | aux | table | dict | theme | keymap | "
-          u8"phrase | hook | algebra | model | punct | font | voice | phonoshape");
+          u8"phrase | hook | algebra | model | punct | font | voice | phonoshape | engine");
     } else {
       static const std::unordered_set<std::string> kCommonKeys = {
           "id",       "type",        "name",        "version",  "author",
@@ -950,6 +950,7 @@ struct Check {
               {"font", {"families"}},
               {"voice", {}},
               {"phonoshape", {}},
+              {"engine", {}},
           };
       const auto& extra = kTypeKeys.at(type);
       for (const auto& k : m.keys) {
@@ -1067,6 +1068,7 @@ struct Check {
     const char* need = type == "shuangpin" ? "keys.tsv"
                        : type == "aux"     ? "codes.tsv"
                        : type == "phonoshape" ? "phonoshape.tsv"
+                       : type == "engine"  ? "engine.tsv"
                        : type == "table"   ? "table.tsv"
                        : type == "dict"    ? "words.tsv"
                        : type == "theme"   ? "theme.yaml"
@@ -1091,6 +1093,15 @@ struct Check {
             files.size() != 1 + files.count("README.md") ||
             it->second != "sp\tzrm\tflypy\tmspy\tsogou\naux\tzrm\tflypy\tmoqi\ndefault\tzrm\tzrm\n")
           errors.push_back(u8"智能音形声明不符合 V1 规范");
+      } else if (type == "engine") {
+        const std::string expected =
+            (id == "engine-phonoshape") ? "engine\tphonoshape\n"
+            : (id == "engine-classic")  ? "engine\tclassic\n"
+                                        : "";
+        if (expected.empty() || m.has("settings") ||
+            files.size() != 1 + files.count("README.md") ||
+            it->second != expected)
+          errors.push_back(u8"输入引擎声明不符合 V1 规范");
       }
       else if (type == "table")
         check_table(it->second);
@@ -2817,6 +2828,8 @@ struct Plugin {
       return u8"辅助码";
     if (type == "phonoshape")
       return u8"智能音形";
+    if (type == "engine")
+      return u8"输入引擎";
     if (type == "table")
       return u8"形码方案";
     if (type == "dict")
@@ -2840,7 +2853,9 @@ struct Plugin {
 // 内置插件的排列顺序；其余的（用户导入的）按名字排在后面。
 inline const std::vector<std::string>& builtin_order() {
   static const std::vector<std::string> v = {
-      "zrm", "flypy", "mspy", "sogou", "aux-zrm", "aux-flypy", "aux-moqi"};
+      "zrm",      "flypy",     "mspy",
+      "sogou",    "aux-zrm",   "aux-flypy",
+      "aux-moqi", "engine-phonoshape", "engine-classic"};
   return v;
 }
 
@@ -3485,7 +3500,9 @@ inline ImportResult install_folder(
 // 默认开的内置插件：原来就有的四种双拼和三种辅助码。后加的内置方案默认关，在「插件」页打开。
 inline bool default_on(const std::string& id) {
   static const std::set<std::string> v = {
-      "zrm", "flypy", "mspy", "sogou", "aux-zrm", "aux-flypy", "aux-moqi"};
+      "zrm",     "flypy",     "mspy",
+      "sogou",   "aux-zrm",   "aux-flypy",
+      "aux-moqi", "engine-phonoshape"};
   return v.count(id) > 0;
 }
 
