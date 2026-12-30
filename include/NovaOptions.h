@@ -49,8 +49,10 @@ struct Toggle {
 inline const Toggle kToggles[] = {
     {ID_NOVA_FULL_SHAPE, "full_shape", L"NovaFullShape"},
     {ID_NOVA_ASCII_PUNCT, "ascii_punct", L"NovaAsciiPunct"},
-    // 中英混输：整串是一个英文词时出英文（lua/nova_english.lua）。默认开。
-    {ID_NOVA_ENGLISH, "english", L"NovaEnglish", true},
+    // 中英混输、简拼、智能纠错：均默认关。
+    {ID_NOVA_ENGLISH, "english", L"NovaEnglish", false},
+    {ID_NOVA_JIANPIN, "jianpin", L"NovaJianpin", false},
+    {ID_NOVA_TYPO_CORRECT, "typo_correct", L"NovaTypoCorrect", false},
     // 双拼简拼（末尾单打声母当简拼）和始终列出最后一个词的备选（默认关）。
     {ID_NOVA_SP_ABBREV, "sp_abbrev", L"NovaSpAbbrev"},
     {ID_NOVA_LAST_ALTS, "last_alts", L"NovaLastAlts"},
@@ -100,7 +102,10 @@ inline void set_layout(const wchar_t* key) {
 inline bool is_core_toggle(const char* option) {
   return option &&
          (strcmp(option, "full_shape") == 0 ||
-          strcmp(option, "ascii_punct") == 0 || strcmp(option, "english") == 0);
+          strcmp(option, "ascii_punct") == 0 ||
+          strcmp(option, "english") == 0 ||
+          strcmp(option, "jianpin") == 0 ||
+          strcmp(option, "typo_correct") == 0);
 }
 
 inline bool toggle(const Toggle& t) {
@@ -798,7 +803,7 @@ inline bool handle_menu(UINT id) {
       return true;
     }
   for (const auto& t : kToggles)
-    if (t.menu_id == id) {
+    if (is_core_toggle(t.option) && t.menu_id == id) {
       set_toggle(t, !toggle(t));
       return true;
     }
@@ -820,8 +825,9 @@ inline void check_menu(HMENU menu) {
     for (const auto& l : kLayouts)
       CheckMenuItem(menu, l.menu_id, MF_BYCOMMAND | MF_UNCHECKED);
   for (const auto& t : kToggles)
-    CheckMenuItem(menu, t.menu_id,
-                  MF_BYCOMMAND | (toggle(t) ? MF_CHECKED : MF_UNCHECKED));
+    if (is_core_toggle(t.option))
+      CheckMenuItem(menu, t.menu_id,
+                    MF_BYCOMMAND | (toggle(t) ? MF_CHECKED : MF_UNCHECKED));
 }
 
 // 即时造短语快捷键（仅在预编辑态生效；vk == 0 表示禁用；默认 Ctrl+Shift+;，避开

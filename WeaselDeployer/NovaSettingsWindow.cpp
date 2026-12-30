@@ -34,8 +34,8 @@ constexpr UINT_PTR kTimer = 1;
 
 enum : int {
   IDC_PAGE = 101,    // 101…106，顶上一排页签（kPageCount 个）
-  IDC_TOGGLE = 120,  // 120…122，顺序同 nova::kToggles 前 3
-                     // 项（全角、英文标点、中英混输）
+  IDC_TOGGLE = 120,  // 120…124，顺序同 nova::kToggles 前 5
+                     // 项（全角、英文标点、中英混输、简拼、智能纠错）
   IDC_OPEN_DIR = 140,
   IDC_RELOAD = 141,
   IDC_OPEN_HELP = 142,
@@ -144,8 +144,11 @@ struct Window {
   HWND stages[nova_aux::kStageCount] = {};
   HWND manage = NULL, manage_hint = NULL;
 
-  HWND toggles[3] = {};
+  HWND toggles[5] = {};
   HWND english_conflict_hint = NULL;
+  HWND typo_context_hint = NULL;
+  std::vector<HWND> options_below;
+  int options_below_y = 0;
   HWND fuzzy[11] = {};
   // 拼写规则插件（type: algebra，用户自己写的模糊音规则）：最多列 8
   // 个（两行），多的在插件中心开关。 不放进 pages：个数跟着插件变，显示由
@@ -435,6 +438,68 @@ bool ps_lower_active() {
          cur != "quanpin" && nova::ps_aux_mode() == L"lower";
 }
 
+void place_options_page() {
+  if (!g || !g->toggles[0])
+    return;
+  int y = 58;  // kTop
+  constexpr int x = 28, wd = 524;  // kX, kW
+  for (size_t i = 0; i < std::size(g->toggles); ++i) {
+    move(g->toggles[i], x, y, wd - 8, 24);
+    y += 26;
+    if (i == 2 && g->english_conflict_hint) {
+      const bool show_english =
+          ps_lower_active() && nova::toggle(nova::kToggles[2]);
+      if (show_english) {
+        const int h = measure_label_dip(g->english_conflict_hint, wd - 28, 20);
+        move(g->english_conflict_hint, x + 20, y, wd - 28, h);
+        y += h + 4;
+      }
+      ShowWindow(
+          g->english_conflict_hint,
+          (g->page == kOptionsPage && show_english) ? SW_SHOW : SW_HIDE);
+    }
+    if (i == 4 && g->typo_context_hint) {
+      const std::string cur_layout = nova_store::current_layout(g->plugins);
+      const bool is_classic_sp = !is_table_layout() &&
+                                 !is_phonoshape_engine() &&
+                                 cur_layout != "quanpin";
+      const bool show_typo_lower =
+          ps_lower_active() && nova::toggle(nova::kToggles[4]);
+      if (show_typo_lower) {
+        SetWindowTextW(
+            g->typo_context_hint,
+            L"输入法引擎 2.0「小写直输」下暂停双拼错键纠错（完整双拼纠错独立开发中）。");
+      } else if (is_classic_sp) {
+        SetWindowTextW(
+            g->typo_context_hint,
+            L"输入法引擎 1.0 双拼的简拼与错键纠错仍由「插件中心」（sp-jianpin / sp-typo-*）管理。");
+      }
+      const bool show_typo = show_typo_lower || is_classic_sp;
+      if (show_typo) {
+        const int h = measure_label_dip(g->typo_context_hint, wd - 28, 20);
+        move(g->typo_context_hint, x + 20, y, wd - 28, h);
+        y += h + 4;
+      }
+      ShowWindow(
+          g->typo_context_hint,
+          (g->page == kOptionsPage && show_typo) ? SW_SHOW : SW_HIDE);
+    }
+  }
+  y += 12;
+  const int delta = y - g->options_below_y;
+  if (delta != 0) {
+    for (HWND c : g->options_below) {
+      auto it = g->ctrl_rects.find(c);
+      if (it != g->ctrl_rects.end())
+        move(c, it->second.x, it->second.y + delta, it->second.w, it->second.h);
+    }
+    g->algebra_y += delta;
+    g->style_y += delta;
+    g->options_below_y = y;
+  }
+  place_style();
+}
+
 void show_page(int page) {
   g->page = page;
   // 页签是自绘按钮，选中的那个样子不同，切页时全部重画。
@@ -456,12 +521,6 @@ void show_page(int page) {
          {g->layout_div_aux, g->aux_title, g->aux_desc, g->aux, g->status})
       ShowWindow(c, SW_HIDE);
   }
-  if (g->english_conflict_hint) {
-    const bool show_lower_hint =
-        page == kOptionsPage && ps_lower_active() &&
-        nova::toggle(nova::kToggles[2]);
-    ShowWindow(g->english_conflict_hint, show_lower_hint ? SW_SHOW : SW_HIDE);
-  }
   for (HWND r : g->layout_radios)
     ShowWindow(r, on_layout ? SW_SHOW : SW_HIDE);
   for (size_t i = 0; i < std::size(g->algebra_boxes); ++i)
@@ -480,7 +539,7 @@ void show_page(int page) {
     for (HWND s : g->stages)
       ShowWindow(s, SW_HIDE);
   }
-  place_style();
+  place_options_page();
 }
 
 void select_page(int page) {
@@ -595,11 +654,11 @@ void place_layout_page() {
       if (is_qp) {
         SetWindowTextW(
             g->ps_hint,
-            L"全拼固定使用「大写或其它」模式；支持声母简拼、模糊音、智能纠错、中英混输与句末反引号 ` 跨位补码。");
+            L"全拼固定使用「大写或其它」模式；支持句末反引号 ` 跨位补码，可在「选项」页开启声母简拼、模糊音、智能纠错与中英混输。");
       } else if (mode == L"lower") {
         SetWindowTextW(
             g->ps_hint,
-            L"「小写直输」支持无引导连打辅助码、零冲突简拼与隔音符简拼；中英混输支持大写/驼峰、5 字母以上英文与强语境缩写直出，3–4 字母小写优先辅码与中文（错键纠错暂停）。");
+            L"「小写直输」支持无引导连打辅助码；在「选项」页开启「简拼」支持零冲突与隔音符简拼，开启「中英混输」支持大写/驼峰、5 字母以上英文与强语境缩写直出，3–4 字母小写优先辅码与中文（错键纠错暂停）。");
       } else if (lead == L";" && sp_semi) {
         SetWindowTextW(
             g->ps_hint,
@@ -607,11 +666,11 @@ void place_layout_page() {
       } else if (lead == L"/") {
         SetWindowTextW(
             g->ps_hint,
-            L"前置斜杠 / 引导已启用（自动停用后置斜杠确认）；同时支持 Shift 大写、反引号 ` 与中英混输。");
+            L"前置斜杠 / 引导已启用（自动停用后置斜杠确认）；同时支持 Shift 大写与反引号 `，中英混输、简拼等可在「选项」页按需开启。");
       } else {
         SetWindowTextW(
             g->ps_hint,
-            L"「大写或其它」支持 Shift 大写、反引号 ` 跨位补码、后置斜杠 / 与可选引导键；中英混输、简拼与硬错键纠错照常生效。");
+            L"「大写或其它」支持 Shift 大写、反引号 ` 跨位补码、后置斜杠 / 与可选引导键；中英混输、简拼与基础错键纠错可在「选项」页按需开启。");
       }
       move(g->ps_aux_mode, kX + 8, y, kW / 2 - 16, 200);
       move(g->ps_lead, kX + kW / 2, y, kW / 2 - 8, 200);
@@ -1544,19 +1603,13 @@ void restart_nova_server() {
 }
 
 void sync_options() {
-  const bool show_lower_hint =
-      ps_lower_active() && nova::toggle(nova::kToggles[2]);
   for (size_t i = 0; i < std::size(g->toggles); ++i) {
     Button_SetCheck(g->toggles[i], nova::toggle(nova::kToggles[i])
                                        ? BST_CHECKED
                                        : BST_UNCHECKED);
-    if (i == 2)
-      EnableWindow(g->toggles[i], TRUE);
+    EnableWindow(g->toggles[i], TRUE);
   }
-  if (g->english_conflict_hint)
-    ShowWindow(g->english_conflict_hint,
-               (g->page == kOptionsPage && show_lower_hint) ? SW_SHOW
-                                                            : SW_HIDE);
+  place_options_page();
   for (size_t i = 0; i < std::size(g->fuzzy); ++i)
     Button_SetCheck(g->fuzzy[i], nova::fuzzy_pair(nova::kFuzzyPairs[i].id)
                                      ? BST_CHECKED
@@ -1691,8 +1744,11 @@ void build() {
   // 选项：保留最核心的输入行为开关，其余高阶能力均通过「Nova
   // 插件中心」按需安装。
   const wchar_t* toggle_names[] = {
-      L"全角字符", L"中文状态下用英文标点",
-      L"中英混输：打英文单词出英文（github、readme）"};
+      L"全角字符",
+      L"中文状态下用英文标点",
+      L"中英混输：打英文单词出英文（github、readme）",
+      L"简拼：按声母缩写拼词（wm 出「我们」、rmb 出「人民币」）",
+      L"智能纠错：自动纠正拼写错键（主要针对全拼；双拼显式模式含基础兜底）"};
   static_assert(std::size(toggle_names) == std::size(g->toggles));
   static_assert(std::size(toggle_names) <= std::size(nova::kToggles));
   int y = top;
@@ -1701,16 +1757,18 @@ void build() {
                         BS_AUTOCHECKBOX | WS_TABSTOP, x, y, wd - 8, 24,
                         IDC_TOGGLE + (int)i);
     y += 26;
-    if (i == 2) {
-      g->english_conflict_hint = mute(
-          label(kOptionsPage,
-                L"输入法引擎 2.0「小写直输」下：支持大写/驼峰、5 字母以上英文与强语境缩写直出；3–4 字母小写优先辅码与中文。",
-                x + 20, y, wd - 28, 20));
-      ShowWindow(g->english_conflict_hint, SW_HIDE);
-      y += 22;
-    }
   }
+  g->english_conflict_hint = mute(create(
+      L"STATIC",
+      L"输入法引擎 2.0「小写直输」下：支持大写/驼峰、5 字母以上英文与强语境缩写直出；3–4 字母小写优先辅码与中文。",
+      SS_LEFT, x + 20, y, wd - 28, 20));
+  ShowWindow(g->english_conflict_hint, SW_HIDE);
+  g->typo_context_hint = mute(
+      create(L"STATIC", L"", SS_LEFT, x + 20, y, wd - 28, 20));
+  ShowWindow(g->typo_context_hint, SW_HIDE);
   y += 12;
+  g->options_below_y = y;
+  const size_t options_below_start = g->pages[kOptionsPage].size();
   // 模糊音：11 对，四列（nova::kFuzzyPairs，和 Mac 版设置页同名同序）。
   label(kOptionsPage, L"模糊音", x, y, wd, 20, true);
   y += 24;
@@ -1750,7 +1808,7 @@ void build() {
   y += 52;
   y += 12;
   mute(label(kOptionsPage,
-             L"双拼简拼、邻键/顺序纠错、自定义拼写规则、五笔/"
+             L"输入法引擎 1.0 双拼简拼、邻键/顺序纠错、自定义拼写规则、五笔/"
              L"小众双拼、更多辅助码与键位均可在「Nova 插件中心」在线一键安装",
              x, y, wd, 40));
   y += 44;
@@ -1801,6 +1859,15 @@ void build() {
   // place_style 摆。
   label(kOptionsPage, L"整句输入风格", x, y, wd, 20, true);
   y += 24;
+  const size_t options_below_end = g->pages[kOptionsPage].size();
+  g->options_below.clear();
+  for (size_t i = options_below_start; i < options_below_end; ++i)
+    g->options_below.push_back(g->pages[kOptionsPage][i]);
+  for (HWND b : g->algebra_boxes)
+    if (b)
+      g->options_below.push_back(b);
+  if (g->algebra_hint)
+    g->options_below.push_back(g->algebra_hint);
   g->style_y = y;
   static_assert(std::size(kInputStyles) == std::size(g->input_style));
   for (size_t i = 0; i < std::size(kInputStyles); ++i) {
@@ -2266,6 +2333,7 @@ LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                  id < IDC_TOGGLE + (int)std::size(g->toggles)) {
         const auto& t = nova::kToggles[id - IDC_TOGGLE];
         nova::set_toggle(t, Button_GetCheck((HWND)lp) == BST_CHECKED);
+        sync_options();
         notify_server();
       } else if (id >= IDC_ALGEBRA &&
                  id < IDC_ALGEBRA + (int)g->algebra_ids.size()) {
@@ -2439,7 +2507,7 @@ LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                          g->px(r.h), SWP_NOZORDER | SWP_NOACTIVATE);
           }
           place_layout_page();
-          place_style();
+          place_options_page();
           InvalidateRect(hwnd, NULL, TRUE);
         }
       }
