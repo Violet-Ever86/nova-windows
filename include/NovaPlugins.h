@@ -494,6 +494,7 @@ inline std::vector<std::string> split_flow_items(const std::string& s) {
   std::vector<std::string> out;
   std::string buf;
   char quote = 0;
+  int depth = 0;
   for (char c : s) {
     if (quote) {
       if (c == quote)
@@ -502,7 +503,14 @@ inline std::vector<std::string> split_flow_items(const std::string& s) {
     } else if (c == '"' || c == '\'') {
       quote = c;
       buf += c;
-    } else if (c == ',') {
+    } else if (c == '[' || c == '{') {
+      ++depth;
+      buf += c;
+    } else if (c == ']' || c == '}') {
+      if (depth > 0)
+        --depth;
+      buf += c;
+    } else if (c == ',' && depth == 0) {
       out.push_back(buf);
       buf.clear();
     } else {
@@ -1629,6 +1637,12 @@ struct Check {
     static const std::unordered_set<std::string> kDecoKeys = {
         "image", "side",    "mode",    "layer", "width", "x",
         "y",     "opacity", "spacing", "count", "avoid"};
+    static const std::unordered_set<std::string> kSlotKeys = {
+        "preedit_skin",     "candidates_skin", "chip_skin",
+        "chip_blue_skin",   "chip_purple_skin", "chip_orange_skin",
+        "chip_green_skin",  "chip_focus_skin"};
+    static const std::unordered_set<std::string> kSlotFields = {
+        "image", "slice", "padding", "opacity"};
     static const std::unordered_set<std::string> kSides = {"left", "right",
                                                            "top", "bottom"};
     static const std::unordered_set<std::string> kModes = {
@@ -1651,10 +1665,12 @@ struct Check {
     bool in_decorations = false;
     std::set<std::string> seen;
     bool has_version = false;
+    int skin_version = 1;
     std::string frame_name;
     bool has_slice = false;
     std::array<int, 4> slice_vals{};
     std::vector<std::string> raw_decorations;
+    std::map<std::string, std::string> raw_slots;
     bool too_many_decos = false;
     bool bad_deco_fmt = false;
 
@@ -1700,10 +1716,12 @@ struct Check {
       int iv = 0;
       std::array<int, 4> ins{};
       if (key == "version") {
-        if (!parse_skin_int(val, 1, 1, &iv))
-          errors.push_back(u8"skin.yaml 的 version 必须为 1");
-        else
+        if (!parse_skin_int(val, 1, 2, &iv)) {
+          errors.push_back(u8"skin.yaml 的 version 必须为 1 或 2");
+        } else {
+          skin_version = iv;
           has_version = true;
+        }
       } else if (key == "wrap") {
         const std::string sv = detail::scalar(val);
         if (sv != "panel" && sv != "main_row")
@@ -1741,6 +1759,8 @@ struct Check {
           in_decorations = true;
         else if (val != "[]")
           errors.push_back(u8"skin.yaml 的 decorations 格式不对");
+      } else if (kSlotKeys.count(key)) {
+        raw_slots[key] = val;
       } else {
         errors.push_back(u8"skin.yaml 含有未知字段：" + key);
       }
@@ -1748,14 +1768,81 @@ struct Check {
 
     if (!has_version)
       errors.push_back(u8"skin.yaml 缺少 version");
-    if (frame_name.empty())
-      errors.push_back(u8"skin.yaml 缺少 frame");
-    if (!has_slice)
-      errors.push_back(u8"skin.yaml 缺少 slice");
+    const bool has_frame = !frame_name.empty();
+    if (skin_version == 1) {
+      if (!raw_slots.empty())
+        errors.push_back(u8"skin.yaml 的部件皮肤槽位需要 version: 2");
+      if (!has_frame)
+        errors.push_back(u8"skin.yaml 缺少 frame");
+      if (!has_slice)
+        errors.push_back(u8"skin.yaml 缺少 slice");
+    } else {
+      if (has_frame != has_slice)
+        errors.push_back(u8"skin.yaml 的 frame 与 slice 必须同时指定");
+      if (!has_frame && raw_slots.empty())
+        errors.push_back(
+            u8"skin.yaml 的 version 2 至少需要 frame 或一个部件皮肤槽位");
+    }
 
     std::vector<std::pair<std::string, int>> deco_dims;
     std::set<std::string> missing_reported;
     bool deco_dim_err = false;
+    struct SlotSliceCheck {
+      std::string slot;
+      std::string img;
+      std::array<int, 4> slice;
+    };
+    std::vector<SlotSliceCheck> slot_slices;
+    if (skin_version == 2) {
+      for (const auto& kv_slot : raw_slots) {
+        const std::string& slot = kv_slot.first;
+        std::map<std::string, std::string> m;
+        if (!parse_skin_inline_map(kv_slot.second, &m)) {
+          errors.push_back(u8"skin.yaml 的 " + slot + u8" 格式不对");
+          continue;
+        }
+        for (const auto& kv : m) {
+          if (!kSlotFields.count(kv.first))
+            errors.push_back(u8"skin.yaml 的 " + slot + u8" 含有未知字段：" +
+                             kv.first);
+        }
+        auto it_img = m.find("image");
+        const std::string img =
+            it_img == m.end() ? std::string() : it_img->second;
+        if (!is_png_name(img)) {
+          errors.push_back(u8"skin.yaml 的 " + slot + u8" 缺少合法 PNG 图片");
+        } else {
+          referenced.insert(img);
+          if (!files.count(img) && !missing_reported.count(img)) {
+            errors.push_back(u8"skin.yaml 引用的图片不在插件里：" + img);
+            missing_reported.insert(img);
+          }
+        }
+        auto it_slice = m.find("slice");
+        std::array<int, 4> sv{};
+        if (it_slice == m.end() ||
+            !parse_skin_insets(it_slice->second, static_cast<int>(kSkinMaxEdge),
+                               &sv)) {
+          errors.push_back(u8"skin.yaml 的 " + slot +
+                           u8" 的 slice 应为 4 个 0 到 2048 的整数");
+        } else if (is_png_name(img)) {
+          slot_slices.push_back({slot, img, sv});
+        }
+        auto it_pad = m.find("padding");
+        std::array<int, 4> pv{};
+        if (it_pad != m.end() && !parse_skin_insets(it_pad->second, 256, &pv)) {
+          errors.push_back(u8"skin.yaml 的 " + slot +
+                           u8" 的 padding 应为 4 个 0 到 256 的整数");
+        }
+        auto it_op = m.find("opacity");
+        int op = 0;
+        if (it_op != m.end() && !parse_skin_int(it_op->second, 0, 100, &op)) {
+          errors.push_back(u8"skin.yaml 的 " + slot +
+                           u8" 的 opacity 应为 0 到 100 的整数");
+        }
+      }
+    }
+
     for (const auto& raw_item : raw_decorations) {
       std::map<std::string, std::string> m;
       if (!parse_skin_inline_map(raw_item, &m)) {
@@ -1839,13 +1926,23 @@ struct Check {
       total_pixels += static_cast<uint64_t>(w) * static_cast<uint64_t>(h);
     }
 
-    if (has_slice) {
+    if (has_slice && !frame_name.empty()) {
       auto fit = png_sizes.find(frame_name);
       if (fit != png_sizes.end()) {
         const uint64_t fw = fit->second.first, fh = fit->second.second;
         if (static_cast<uint64_t>(slice_vals[0]) + slice_vals[2] >= fw ||
             static_cast<uint64_t>(slice_vals[1]) + slice_vals[3] >= fh)
           errors.push_back(u8"skin.yaml 的 slice 超出框体图片尺寸");
+      }
+    }
+
+    for (const auto& sc : slot_slices) {
+      auto sit = png_sizes.find(sc.img);
+      if (sit != png_sizes.end()) {
+        const uint64_t sw = sit->second.first, sh = sit->second.second;
+        if (static_cast<uint64_t>(sc.slice[0]) + sc.slice[2] >= sw ||
+            static_cast<uint64_t>(sc.slice[1]) + sc.slice[3] >= sh)
+          errors.push_back(u8"skin.yaml 的 " + sc.slot + u8" 的 slice 超出图片尺寸");
       }
     }
 
@@ -1903,11 +2000,12 @@ struct Check {
              {"card_radius", "chip_radius", "chip_padding", "connector",
               "branch", "divider", "syllable_separator", "selected_char",
               "preview_alt", "candidate_container", "highlight",
-              "label_format"}},
+              "label_format", "chip_border", "chip_fill", "card_border"}},
             {"colors",
              {"blue", "purple", "orange", "green", "chip_text", "focus",
               "focus_text", "alt_fill", "alt_hover", "card", "text", "dim",
-              "share", "branch", "preedit", "divider", "connector"}},
+              "share", "branch", "preedit", "divider", "connector",
+              "chip_border", "card_border"}},
         };
     bool has_content = false;
     bool has_name = false;

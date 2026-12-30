@@ -14,6 +14,7 @@
 #include <rime_api.h>
 #include <NovaOptions.h>
 #include <NovaPlugins.h>
+#include <NovaTheme.h>
 #include <NovaWireCodec.h>
 #include <dwrite_2.h>
 #include <wrl/client.h>
@@ -361,6 +362,8 @@ void RimeWithWeaselHandler::UpdateColorTheme(BOOL darkMode) {
   }
 
   for (auto& pair : m_session_status_map) {
+    if (pair.second.session_id)
+      _ApplyNovaOptions(pair.second.session_id);
     RIME_STRUCT(RimeStatus, status);
     if (rime_api->get_status(to_session_id(pair.first), &status)) {
       _LoadSchemaSpecificSettings(pair.first, std::string(status.schema_id));
@@ -1014,6 +1017,8 @@ void RimeWithWeaselHandler::_ApplyNovaOptions(RimeSessionId session_id) {
   rime_api->set_property(session_id, "nova_aux_scheme",
                          (ps && !m_nova_ps_aux.empty()) ? m_nova_ps_aux.c_str()
                                                         : wtou8(nova::aux()).c_str());
+  rime_api->set_property(session_id, "nova_input_box",
+                         nova_theme::is_input_box_mode() ? "1" : "0");
   rime_api->set_property(session_id, "nova_plugins_gen",
                          std::to_string(nova::plugins_gen()).c_str());
   for (const auto& t : nova::kToggles) {
