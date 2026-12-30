@@ -599,7 +599,7 @@ void place_layout_page() {
       } else if (mode == L"lower") {
         SetWindowTextW(
             g->ps_hint,
-            L"「小写直输」支持无引导连打辅助码；中英混输支持大写/驼峰、5 字母以上英文与强语境缩写直出，3–4 字母小写优先辅码与中文（简拼与纠错暂停）。");
+            L"「小写直输」支持无引导连打辅助码、零冲突简拼与隔音符简拼；中英混输支持大写/驼峰、5 字母以上英文与强语境缩写直出，3–4 字母小写优先辅码与中文（错键纠错暂停）。");
       } else if (lead == L";" && sp_semi) {
         SetWindowTextW(
             g->ps_hint,
