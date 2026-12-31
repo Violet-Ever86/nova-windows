@@ -76,6 +76,12 @@ class UI {
   // snapshot safely and coalesces onto the UI thread without touching D2D
   // off-thread.
   void PostServerSnapshot(ServerUiSnapshot snapshot);
+  // Input focus is distinct from panel visibility (the popup never activates).
+  static constexpr UINT kInputFocus = WM_APP + 0x352;
+  void NotifyInputFocus(bool active) {
+    if (HWND window = hwnd())
+      PostMessageW(window, kInputFocus, active, 0);
+  }
   Context& ctx() { return ctx_; }
   Status& status() { return status_; }
   UIStyle& style() { return style_; }

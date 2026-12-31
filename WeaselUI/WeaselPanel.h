@@ -3,6 +3,7 @@
 #include "Layout.h"
 #include "d2d.h"
 #include "NovaRenderer.h"
+#include "SkinRetention.h"
 #include <WeaselUtility.h>
 
 namespace weasel {
@@ -103,6 +104,8 @@ class WeaselPanel {
   void _UpdateIdleTimer();
   void _ScheduleMotion(UINT delay);
   void _UpdateSkinGap();
+  void _PreloadSkin();
+  void _PrepareSkinDevice();
   void _EndSkinGap();
 
   RECT m_inputPos{0, 0, 0, 0};
@@ -174,6 +177,9 @@ class WeaselPanel {
   UINT_PTR m_motionTimer = 0;
   BOOL m_allowMotion = TRUE;
   ULONGLONG m_skinDeadline = 0;
+  SkinRetention m_retention;
+  bool m_inputFocused = false;
+  bool m_rebuildOnShow = false;
   int m_lastWindowWidth = -1;
   int m_lastWindowHeight = -1;
   bool m_in_refresh = false;

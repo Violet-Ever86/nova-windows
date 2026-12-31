@@ -306,6 +306,8 @@ DWORD RimeWithWeaselHandler::AddSession(LPWSTR buffer, EatLine eat) {
   session_status.style = m_base_style;
   session_status.session_id = session_id;
   _ReadClientInfo(ipc_id, buffer);
+  if (m_ui && session_status.oop_ui)
+    m_ui->NotifyInputFocus(true);
 
   RIME_STRUCT(RimeStatus, status);
   if (rime_api->get_status(session_id, &status)) {
@@ -337,8 +339,11 @@ DWORD RimeWithWeaselHandler::RemoveSession(WeaselSessionId ipc_id) {
   // TODO: force committing? otherwise current composition would be lost
   rime_api->destroy_session(to_session_id(ipc_id));
   m_session_status_map.erase(ipc_id);
-  if (m_active_session == ipc_id)
+  if (m_active_session == ipc_id) {
+    if (m_ui)
+      m_ui->NotifyInputFocus(false);
     m_active_session = 0;
+  }
   if (m_last_session == ipc_id)
     m_last_session = 0;
   return 0;
@@ -735,6 +740,9 @@ void RimeWithWeaselHandler::FocusIn(DWORD client_caps, WeaselSessionId ipc_id) {
              << ", client_caps = " << client_caps;
   if (m_disabled)
     return;
+  const auto it = m_session_status_map.find(ipc_id);
+  if (m_ui && it != m_session_status_map.end() && it->second.oop_ui)
+    m_ui->NotifyInputFocus(true);
   _UpdateUI(ipc_id);
   _SetActiveSession(ipc_id);
 }
@@ -750,6 +758,8 @@ void RimeWithWeaselHandler::FocusOut(DWORD param, WeaselSessionId ipc_id) {
     st.oop_has_pending_snapshot = false;
   }
   _HideServerUI(true);
+  if (m_ui && (!m_active_session || m_active_session == ipc_id))
+    m_ui->NotifyInputFocus(false);
   if (m_active_session == ipc_id)
     m_active_session = 0;
   if (!m_disabled) {

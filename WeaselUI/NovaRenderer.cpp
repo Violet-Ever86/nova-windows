@@ -2,6 +2,7 @@
 #include "TypingChip.h"
 #include "../NovaSkinRenderer/Api.h"
 #include "../NovaMotionRenderer/Api.h"
+#include "../NovaMotionRenderer/SharedAssets.h"
 #include <NovaLoaderLock.h>
 #include <NovaTheme.h>
 #include <nova_skin.h>
@@ -11,6 +12,7 @@
 #include <cmath>
 #include <map>
 #include <mutex>
+#include <new>
 #include <type_traits>
 
 using Microsoft::WRL::ComPtr;
@@ -80,6 +82,10 @@ NovaUIStyle UIStyleOf(const NovaRenderer::Style& style) {
 // A window can be destroyed during DLL detach. As with D2D, defer resource
 // release to the next safe entry on this rendering thread in that case.
 struct SkinInstance {
+  const nova_skin::DeviceApi* device = nullptr;
+  const nova_motion::LifecycleApi* lifecycle = nullptr;
+  const nova_motion::CheckpointApi* checkpoint = nullptr;
+  bool playing = false;
   const nova_motion::StageApi* stage_api = nullptr;
   const nova_motion::TypingApi* typing_api = nullptr;
   UINT stage_height = 0;
@@ -176,16 +182,48 @@ SkinPtr OpenSkin(const std::filesystem::path& theme) {
     api = get ? get(version) : nullptr;
     if (!api || !api->open || !api->close || !api->arrange || !api->paint)
       return nullptr;
+    if (skin->handle && module == skin->motion_module) {
+      // Share only within this exact skin instance. No global file cache,
+      // paths or ownership of a C++ container crosses the component boundary.
+      auto source = reinterpret_cast<nova_assets::GetSkinApi>(
+          GetProcAddress(skin->module, "NovaSkinGetAssetsApi"));
+      auto consumer = reinterpret_cast<nova_assets::GetMotionApi>(
+          GetProcAddress(module, "NovaMotionGetAssetsApi"));
+      if (source && consumer) {
+        const auto* images = source(nova_assets::kVersion);
+        const auto* shared = consumer(nova_assets::kVersion);
+        if (images && images->lookup && shared && shared->open)
+          return shared->open(theme.c_str(), skin->handle, images);
+      }
+    }
     return api->open(theme.c_str());
   };
   if (images)
     skin->handle = load(file, "NovaSkinGetApi", nova_skin::kVersion,
                         skin->module, skin->api);
+  if (skin->handle) {
+    auto get = reinterpret_cast<nova_skin::GetDeviceApi>(
+        GetProcAddress(skin->module, "NovaSkinGetDeviceApi"));
+    const auto* api = get ? get(nova_skin::kDeviceVersion) : nullptr;
+    if (api && api->prepare && api->trim)
+      skin->device = api;
+  }
   if (effects) {
     skin->motion = load(file.parent_path() / L"NovaMotionRenderer.dll",
                         "NovaMotionGetApi", nova_motion::kVersion,
                         skin->motion_module, skin->motion_api);
     if (skin->motion) {
+      auto life = reinterpret_cast<nova_motion::GetLifecycleApi>(
+          GetProcAddress(skin->motion_module, "NovaMotionGetLifecycleApi"));
+      const auto* l = life ? life(nova_motion::kLifecycleVersion) : nullptr;
+      if (l && l->suspend && l->resume && l->trim && l->prepare_device) {
+        skin->lifecycle = l;
+        auto get_state = reinterpret_cast<nova_motion::GetCheckpointApi>(
+            GetProcAddress(skin->motion_module, "NovaMotionGetCheckpointApi"));
+        const auto* state = get_state ? get_state(nova_motion::kCheckpointVersion) : nullptr;
+        if (state && state->save && state->restore)
+          skin->checkpoint = state;
+      }
       auto get = reinterpret_cast<nova_motion::GetTargetApi>(
           GetProcAddress(skin->motion_module, "NovaMotionGetTargetApi"));
       const auto* api = get ? get(nova_motion::kTargetVersion) : nullptr;
@@ -347,7 +385,26 @@ struct NovaRenderer::Impl {
   std::shared_ptr<SkinQueue> queue;
   nova_skin::Layout decoration{};
   ULONGLONG started = 0, activity = 0;
+  ULONGLONG elapsed = 0, last_frame = 0;
+  bool hibernating = false;
+  std::unique_ptr<nova_motion::Checkpoint> checkpoint;
   UINT motion_delay = 0;
+
+  bool Matches(const Style& next) const {
+    return style.theme == next.theme && style.theme_path == next.theme_path &&
+           style.skin_window == next.skin_window;
+  }
+
+  void Start(ULONGLONG now) {
+    // Resume can precede layout when an already-prepared device wakes.
+    // Restore must run while the scene is suspended. Paint retries Start.
+    if (!skin || !skin->motion || skin->playing || checkpoint)
+      return;
+    if (skin->lifecycle)
+      skin->lifecycle->resume(skin->motion, now);
+    skin->playing = true;
+  }
+
   nova_motion::Input input{};
   NovaUIRect typing_chip{};
   NovaUIStyle ui{};
@@ -473,6 +530,98 @@ NovaRenderer::~NovaRenderer() {
   delete impl_;
 }
 
+void NovaRenderer::Preload(const Style& style) {
+#if defined(_WIN64)
+  auto& d = *impl_;
+  if (d.view || nova_win::IsLoaderLockHeld())
+    return;
+  if (!d.Matches(style))
+    Reset();
+  else if (!d.hibernating && (d.skin || d.pending))
+    return;
+  if (!style.theme || style.theme_path.empty())
+    return;
+  try {
+    d.style = style;
+    if (style.skin_window)
+      d.pending = QueueSkin(style, d.queue);
+    else
+      d.skin = OpenSkin(style.theme_path);
+    d.hibernating = false;
+    if (!d.pending && !d.skin)
+      d.style = {};  // Allow normal demand loading if submission failed.
+  } catch (...) {
+    Reset();
+  }
+#endif
+}
+
+bool NovaRenderer::PrepareDevice(ID2D1RenderTarget* target) {
+  // Transfer ownership out of the worker mailbox before binding any D2D
+  // resources. Only BuildContent may publish geometry or restore a scene.
+  if (!impl_->view && SkinReady()) {
+    impl_->skin = std::move(impl_->pending->skin);
+    impl_->pending.reset();
+  }
+  auto* s = impl_->skin.get();
+  if (!s || !target)
+    return false;
+  const bool base = !s->handle || !s->device || s->device->prepare(s->handle, target);
+  const bool motion = !s->motion || !s->lifecycle ||
+                      s->lifecycle->prepare_device(s->motion, target);
+  return base && motion;
+}
+
+void NovaRenderer::TrimDeviceResources() {
+  auto* s = impl_->skin.get();
+  // Target loss can also happen mid-composition. Keep the layout, CPU
+  // assets and clocks alive while discarding only target-bound objects.
+  if (!s)
+    return;
+  if (s->motion && s->lifecycle)
+    s->lifecycle->trim(s->motion);
+  if (s->handle && s->device)
+    s->device->trim(s->handle);
+}
+
+void NovaRenderer::Suspend(ULONGLONG now) {
+  auto& d = *impl_;
+  if (d.skin && d.skin->playing) {
+    auto& s = *d.skin;
+    if (s.motion && s.lifecycle) {
+      s.lifecycle->suspend(s.motion, now);
+      if (d.started && d.last_frame >= d.started)
+        d.elapsed += d.last_frame - d.started;
+    }
+    s.playing = false;
+  }
+  ResetTyping();
+  ResetMotion();
+  ResetLayout();
+  d.decoration = {};
+}
+
+void NovaRenderer::Resume(ULONGLONG now) {
+  impl_->Start(now);
+}
+
+void NovaRenderer::Hibernate() {
+  auto& d = *impl_;
+  if (d.view || d.hibernating)
+    return;
+  if (d.skin && d.skin->playing)
+    Suspend();
+  auto* s = d.skin.get();
+  if (s && s->motion && s->checkpoint && !s->playing && !d.checkpoint) {
+    d.checkpoint.reset(new (std::nothrow) nova_motion::Checkpoint{});
+    if (d.checkpoint && !s->checkpoint->save(s->motion, d.checkpoint.get()))
+      d.checkpoint.reset();
+  }
+  d.pending.reset();
+  d.skin.reset();
+  d.hibernating = true;
+}
+
 void NovaRenderer::Reset() {
   ResetLayout();
   DisableSkin();
@@ -488,9 +637,7 @@ void NovaRenderer::ResetLayout() {
 void NovaRenderer::ClearContent(const Style& style) {
   ResetMotion();
   const auto& d = *impl_;
-  if ((d.skin || d.pending) && d.style.theme == style.theme &&
-      d.style.theme_path == style.theme_path &&
-      d.style.skin_window == style.skin_window) {
+  if ((d.skin || d.pending || d.hibernating) && d.Matches(style)) {
     ResetLayout();
   } else {
     // Don't consume a theme change until there is content to load it for.
@@ -504,6 +651,9 @@ bool NovaRenderer::WaitingForContent() const {
 }
 
 void NovaRenderer::DisableSkin() {
+  impl_->checkpoint.reset();
+  impl_->hibernating = false;
+  impl_->elapsed = impl_->last_frame = 0;
   // Keep the theme identity until it changes. A failed component must not
   // cause an endless cycle of load, paint failure and redraw.
   impl_->pending.reset();
@@ -709,9 +859,7 @@ bool NovaRenderer::BuildContent(IDWriteFactory* dwrite,
   }
   d.dwrite = dwrite;
   DrainDeferredSkins();
-  const bool theme_changed = d.style.theme != style.theme ||
-                             d.style.theme_path != style.theme_path ||
-                             d.style.skin_window != style.skin_window;
+  const bool theme_changed = !d.Matches(style);
   if (theme_changed)
     DisableSkin();
   d.style = style;
@@ -756,7 +904,8 @@ bool NovaRenderer::BuildContent(IDWriteFactory* dwrite,
   width_ = d.view->width;
   height_ = d.view->height;
 #if defined(_WIN64)
-  if (theme_changed && style.theme && !style.theme_path.empty()) {
+  if ((theme_changed || d.hibernating) && style.theme && !style.theme_path.empty()) {
+    d.hibernating = false;
     try {
       if (style.skin_window)
         d.pending = QueueSkin(style, d.queue);
@@ -773,6 +922,11 @@ bool NovaRenderer::BuildContent(IDWriteFactory* dwrite,
   }
 #endif
   if (d.skin) {
+    if (d.checkpoint) {
+      if (d.skin->motion && d.skin->checkpoint)
+        d.skin->checkpoint->restore(d.skin->motion, d.checkpoint.get());
+      d.checkpoint.reset();
+    }
     d.decoration = {};
     if (d.skin->typing_api)
       d.typing_chip = TypingChip(*view, raw_chips, chip_count);
@@ -875,10 +1029,14 @@ bool NovaRenderer::Paint(ID2D1RenderTarget* rt, float scale, int hover,
   }
   const bool list_motion = d.skin && d.skin->motion && d.skin->list_motion;
   auto paint_motion = [&] {
-    if (!d.started || d.started > now)
-      d.started = d.activity = now;
+    if (animate) {
+      d.Start(now);
+      if (!d.started || d.started > now)
+        d.started = d.activity = now;
+      d.last_frame = now;
+    }
     const nova_motion::Clock clock{
-        animate ? now - d.started : 0,
+        animate ? d.elapsed + (now - d.started) : 0,
         animate && now >= d.activity ? now - d.activity : 0,
         float(list_motion ? d.ui.chip_radius : nova_ui_style_corner_radius(&d.ui))};
     if (!d.skin->motion_api->paint(d.skin->motion, rt, &clock, &d.motion_delay))

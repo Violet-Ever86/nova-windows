@@ -54,6 +54,10 @@ class CCandidateList : public ITfIntegratableCandidateListUIElement,
   void DestroyAll();
   void StartUI();
   void EndUI();
+  void NotifyInputFocus(bool active) {
+    if (_ui && !_oopUI)
+      _ui->NotifyInputFocus(active);
+  }
   // When true, NovaServer.exe renders the candidate window out-of-process and
   // this TSF host creates zero D3D11/D2D/DComp/HWND resources.
   void SetOutOfProcessUI(bool oop) { _oopUI = oop; }

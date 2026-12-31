@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "WeaselTSF.h"
+#include "CandidateList.h"
 
 STDMETHODIMP WeaselTSF::OnInitDocumentMgr(ITfDocumentMgr* pDocMgr) {
   return S_OK;
@@ -18,6 +19,8 @@ STDMETHODIMP WeaselTSF::OnSetFocus(ITfDocumentMgr* pDocMgrFocus,
     // 仅在真正离开所有编辑文档（失焦到非编辑区）时发 FocusOut 立即重置 LM
     // 上文； 同应用内切框由 _focusResetPending 下次同步 "-"
     // 重置，避免误杀会话与面板。
+    if (_cand)
+      _cand->NotifyInputFocus(pDocMgrFocus != nullptr);
     if (pDocMgrFocus == nullptr) {
       m_client.FocusOut();
     }

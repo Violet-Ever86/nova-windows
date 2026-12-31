@@ -1,5 +1,6 @@
 // Exercise a real hidden popup without changing the user's theme or focus.
 #include <NovaTheme.h>
+#include "../SkinRetention.h"
 #include <NovaThemeChange.h>
 #include <WeaselUI.h>
 #include <windowsx.h>
@@ -43,6 +44,72 @@ RECT Bounds(HWND window) {
   RECT rect{};
   REQUIRE(GetWindowRect(window, &rect));
   return rect;
+}
+
+void CheckRetention() {
+  using Policy = weasel::SkinRetention;
+  using Step = Policy::Step;
+  Policy p;
+  p.Start(100, true);
+  REQUIRE(p.Next() == 300100);
+  p.Start(200, false);
+  p.Start(1000, false);
+  REQUIRE(p.Next() == 30200 && p.Poll(30199, false) == Step::Wait);
+  REQUIRE(p.Poll(30200, false) == Step::TrimDevice && p.Trimmed());
+  REQUIRE(p.Next() == 300100 && p.Poll(30201, false) == Step::Wait);
+  p.Start(50000, true);
+  REQUIRE(!p.Trimmed() && p.Next() == 300100);
+  REQUIRE(p.Poll(300100, false) == Step::Hibernate);
+  p.End();
+  p.Start(400000, false);
+  REQUIRE(p.Poll(400001, true) == Step::Hibernate);
+  p.Start(420000, true);
+  REQUIRE(p.Poll(430000, false) == Step::Wait);
+}
+
+void CheckPreload(const fs::path& theme) {
+  weasel::UI ui;
+  ui.InServer() = true;
+  REQUIRE(ui.Create(nullptr));
+  const HWND window = ui.hwnd();
+  const unsigned jobs = nova_theme::submissions;
+  nova_theme::panel_skin.clear();
+  SendMessageW(window, weasel::UI::kInputFocus, TRUE, 0);
+  REQUIRE(nova_theme::submissions == jobs);
+  auto job = std::make_shared<nova_theme::Request>(nova_theme::component);
+  nova_theme::next = job;
+  nova_theme::panel_skin = theme;
+  SendMessageW(window, nova_theme::kThemeChanged, 0, 0);
+  REQUIRE(WaitForSingleObject(job->entered, nova_theme::kTimeout) == WAIT_OBJECT_0);
+  SendMessageW(window, weasel::UI::kInputFocus, TRUE, 0);
+  REQUIRE(!IsWindowVisible(window) && nova_theme::submissions == jobs + 1);
+  REQUIRE(SetEvent(job->proceed));
+  REQUIRE(WaitForSingleObject(job->finished, nova_theme::kTimeout) == WAIT_OBJECT_0);
+  MSG message{};
+  REQUIRE(PeekMessageW(&message, window, WM_APP + 3, WM_APP + 3, PM_REMOVE));
+  DispatchMessageW(&message);
+  REQUIRE(!IsWindowVisible(window));
+  auto& ctx = ui.ctx();
+  ctx.nova.on = true;
+  ctx.nova.input = ctx.preedit.str = L"deng";
+  ctx.cinfo.candies = {weasel::Text(L"灯")};
+  ui.status().composing = true;
+  ui.UpdateInputPosition({150, 200, 151, 216});
+  ui.Refresh();
+  REQUIRE(GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_LAYERED);
+  ui.status().composing = false;
+  ui.Hide();
+  SendMessageW(window, weasel::UI::kInputFocus, FALSE, 0);
+  Sleep(1050);
+  SendMessageW(window, WM_TIMER, 20261216, 0);
+  SendMessageW(window, weasel::UI::kInputFocus, TRUE, 0);
+  ui.status().composing = true;
+  ui.Refresh();
+  REQUIRE(GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_LAYERED);
+  REQUIRE(!IsWindowVisible(window) && nova_theme::submissions == jobs + 1);
+  ui.Destroy(true);
+  nova_theme::panel_skin.clear();
+  puts("Focus preload, warm reopen, memory pressure and retention deadlines passed.");
 }
 
 void CheckPanel(bool server, bool upward, const fs::path& theme) {
@@ -90,7 +157,7 @@ void CheckPanel(bool server, bool upward, const fs::path& theme) {
     REQUIRE(layered() && expanded.left < initial.left &&
             expanded.top < initial.top);
     for (int j = 0; j < 6; ++j) {
-      ctx.cinfo.candies[0].str = j % 2 ? L"灯" : L"测试较长的候选文字";
+      ctx.cinfo.candies[0].str = j % 2 ? L"灯" : L"测试很长的候选文字以超过固定最小宽度";
       ui.Refresh();
       const RECT outer = Bounds(window);
       REQUIRE(layered() && !IsWindowVisible(window));
@@ -146,15 +213,11 @@ void CheckPanel(bool server, bool upward, const fs::path& theme) {
       ui.Refresh();
       REQUIRE(layered() && nova_theme::submissions == jobs);
     } else if (server && upward) {
-      // Pump the actual timer on the hidden panel, without another layout.
+      // Late timer messages can't purge a newly suspended scene. Under
+      // memory pressure only the checkpoint should survive, even when idle.
+      SendMessageW(window, WM_TIMER, 20261216, 0);
       REQUIRE(GetModuleHandleW(L"NovaSkinRenderer.dll"));
-      MSG message{};
-      const auto end = GetTickCount64() + nova_theme::kTimeout;
-      while (!PeekMessageW(&message, window, WM_TIMER, WM_TIMER, PM_REMOVE)) {
-        REQUIRE(GetTickCount64() < end);
-        Sleep(10);
-      }
-      DispatchMessageW(&message);
+      SendMessageW(window, WM_COMPACTING, 0, 0);
       REQUIRE(!GetModuleHandleW(L"NovaSkinRenderer.dll"));
       ctx = populated;
       ui.Refresh();
@@ -190,6 +253,8 @@ int wmain(int argc, wchar_t** argv) try {
     for (bool upward : {false, true})
       CheckPanel(server, upward, theme);
   REQUIRE(nova_theme::submissions == 9 && nova_theme::lookups == 8);
+  CheckRetention();
+  CheckPreload(theme);
   nova_theme::panel_theme.reset();
   CoUninitialize();
   puts("Hidden panel input mask tests passed.");

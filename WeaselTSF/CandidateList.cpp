@@ -455,7 +455,8 @@ void CCandidateList::_MakeUIWindow() {
     _uiOwnerWnd = nullptr;
   }
   if (_ui->hwnd() == nullptr) {
-    _ui->Create(p);
+    if (_ui->Create(p))
+      _ui->NotifyInputFocus(true);
     _uiOwnerWnd = p;
   }
 }

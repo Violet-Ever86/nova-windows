@@ -235,6 +235,11 @@ void test_async(Graphics& g,
     build(host, full);
     REQUIRE(host.has_skin() && submissions == jobs && lookups == attempts);
     REQUIRE(!host.WaitingForContent() && g.draw(host, 1.f) == skinned);
+    // Device loss can happen while a composition is still visible.
+    host.TrimDeviceResources();
+    REQUIRE(host.has_skin() && submissions == jobs && lookups == attempts);
+    compare(plain, host);
+    REQUIRE(g.draw(host, 1.f) == skinned);
     gap(base, false);
     build(host, base);
     REQUIRE(!host.has_skin());

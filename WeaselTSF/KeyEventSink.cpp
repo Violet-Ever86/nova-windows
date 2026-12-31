@@ -277,6 +277,8 @@ STDMETHODIMP WeaselTSF::OnSetFocus(BOOL fForeground) {
     _needSurroundingSync = true;
     _hadExternalEdit = false;
     _focusResetPending = true;
+    if (_cand)
+      _cand->NotifyInputFocus(!!fForeground);
     if (fForeground) {
       m_client.FocusIn();
       if (m_client.Echo()) {

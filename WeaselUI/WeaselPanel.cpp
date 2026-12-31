@@ -151,29 +151,77 @@ HWND WeaselPanel::hwnd() const {
   return m_hWnd;
 }
 
+namespace {
+// Query only on idle transitions and scheduled eviction. Never poll per frame.
+bool LowMemory() {
+  HANDLE event = CreateMemoryResourceNotification(LowMemoryResourceNotification);
+  if (!event)
+    return false;
+  BOOL low = FALSE;
+  QueryMemoryResourceNotification(event, &low);
+  CloseHandle(event);
+  return low != FALSE;
+}
+}  // namespace
+
 void WeaselPanel::_EndSkinGap() {
-  if (m_skinDeadline) {
+  if (m_skinDeadline && m_hWnd)
     ::KillTimer(m_hWnd, SKIN_GAP_TIMER);
-    m_skinDeadline = 0;
-  }
+  m_skinDeadline = 0;
+  m_retention.End();
 }
 
 void WeaselPanel::_UpdateSkinGap() {
-  // Start once per gap, independently of engine idle notifications. A
-  // queued WM_TIMER may belong to an earlier gap, so check its deadline.
   if (!m_nova.WaitingForContent()) {
     _EndSkinGap();
-  } else if (!m_skinDeadline) {
-    constexpr UINT grace = 750;
-    m_skinDeadline = GetTickCount64() + grace;
-    if (!::SetTimer(m_hWnd, SKIN_GAP_TIMER, grace, nullptr)) {
-      m_skinDeadline = 0;
-      m_nova.Reset();
-    }
-  } else if (GetTickCount64() >= m_skinDeadline) {
-    _EndSkinGap();
-    m_nova.Reset();
+    return;
   }
+  const ULONGLONG now = GetTickCount64();
+  m_retention.Start(now, m_inputFocused);
+  if (m_skinDeadline == m_retention.Next() && now < m_skinDeadline)
+    return;
+  switch (m_retention.Poll(now, LowMemory())) {
+    case SkinRetention::Step::Hibernate:
+      _EndSkinGap();
+      m_nova.Hibernate();
+      return;
+    case SkinRetention::Step::TrimDevice:
+      m_nova.TrimDeviceResources();
+      break;
+    case SkinRetention::Step::Wait:
+      break;
+  }
+  m_skinDeadline = m_retention.Next();
+  if (!::SetTimer(m_hWnd, SKIN_GAP_TIMER,
+                  static_cast<UINT>(m_skinDeadline - now), nullptr)) {
+    _EndSkinGap();
+    m_nova.Hibernate();
+  }
+}
+
+void WeaselPanel::_PrepareSkinDevice() {
+  if (!m_retention.Trimmed() && m_pD2D && m_pD2D->IsReady())
+    m_nova.PrepareDevice(m_pD2D->dc.Get());
+}
+
+void WeaselPanel::_PreloadSkin() {
+  if (!m_inputFocused || m_preview_mode || m_gdi_fallback ||
+      ::IsWindowVisible(m_hWnd) || IsLoaderLockHeld())
+    return;
+  if (LowMemory()) {
+    if (m_nova.WaitingForContent()) {
+      _EndSkinGap();
+      m_nova.Hibernate();
+    }
+    return;
+  }
+  // Refocusing an idle skin may rebind its device without extending the
+  // CPU cache lifetime. A theme change explicitly ends the previous gap.
+  if (m_skinDeadline && GetTickCount64() >= m_skinDeadline)
+    _UpdateSkinGap();
+  m_nova.Preload(_NovaStyle());
+  _UpdateSkinGap();
+  _PrepareSkinDevice();
 }
 
 void WeaselPanel::_ScheduleMotion(UINT delay) {
@@ -390,15 +438,15 @@ void WeaselPanel::ShowWindow(int nCmdShow) {
   }
   if (nCmdShow == SW_HIDE) {
     _ScheduleMotion(0);
-    m_nova.ResetMotion();
-    m_nova.ResetTyping();
     m_nova_pressed = -1;
-    if (!m_status.composing && m_nova_active) {
-      // A server panel hides between words. Discard the previous input
-      // immediately and allow the next word the same bounded reuse window.
-      m_nova.ResetLayout();
-      _UpdateSkinGap();
-    }
+    m_nova_hover = -1;
+    // A temporary hide during composition may be followed by a bare Show.
+    // Rebuild from the current context then, never retain the old hit table.
+    if (m_nova_active)
+      m_rebuildOnShow = m_status.composing;
+    m_nova.Suspend();
+    m_nova_active = false;
+    _UpdateSkinGap();
     if (m_idleTimer && m_hWnd) {
       ::KillTimer(m_hWnd, IDLE_TIMER);
       m_idleTimer = 0;
@@ -415,8 +463,12 @@ void WeaselPanel::ShowWindow(int nCmdShow) {
       }
     }
   }
+  if (nCmdShow != SW_HIDE && m_rebuildOnShow && _NovaWanted())
+    Refresh();
   ::ShowWindow(m_hWnd, nCmdShow);
   if (nCmdShow != SW_HIDE) {
+    if (m_nova_active && m_allowMotion)
+      m_nova.Resume();
     if (!m_motionTimer && m_nova_active && m_nova.has_motion()) {
       if (m_nova.NextMotionFrame())
         _ScheduleMotion(m_nova.NextMotionFrame());
@@ -696,7 +748,7 @@ void WeaselPanel::_Refresh(bool skin_ready) {
                 : DXGI_ERROR_DEVICE_REMOVED;
   if (hr != S_OK) {
     DEBUG << "Device removed detected: " << HRESULTToString(hr);
-    m_nova.DisableSkin();
+    m_nova.TrimDeviceResources();
     DeviceResources::Get().Reset();
     if (m_pD2D->swapChain)  // only reinit window resources if attached
       m_pD2D->InitDirect2D();
@@ -707,6 +759,7 @@ void WeaselPanel::_Refresh(bool skin_ready) {
     _UpdateIdleTimer();
     return;
   }
+  m_rebuildOnShow = false;
   // Expire even if a busy message queue delayed WM_TIMER.
   if (m_skinDeadline)
     _UpdateSkinGap();
@@ -731,7 +784,7 @@ void WeaselPanel::_Refresh(bool skin_ready) {
       m_ctx.aux.empty())
     m_nova.ClearContent(_NovaStyle());
   else
-    m_nova.Reset();
+    m_nova.Suspend();
   _UpdateSkinGap();
   _CreateLayout();
   m_layout->DoLayout();
@@ -1358,8 +1411,7 @@ void WeaselPanel::DoPaint() {
   auto disable_skin = [this] {
     if (!m_nova.has_skin())
       return;
-    // Release the component's target bitmaps before device recovery and
-    // remove decorative margins during the next refresh.
+    // A component paint failure needs a fresh undecorated layout.
     m_nova.DisableSkin();
     if (!m_refreshPending)
       m_refreshPending = !!PostMessage(m_hWnd, WM_WEASEL_REFRESH, 0, 0);
@@ -1369,7 +1421,7 @@ void WeaselPanel::DoPaint() {
                 : DXGI_ERROR_DEVICE_REMOVED;
   if (FAILED(hr)) {
     DEBUG << HRESULTToString(hr);
-    disable_skin();
+    m_nova.TrimDeviceResources();
     DeviceResources::Get().Reset();
     m_pD2D->InitDirect2D();
     if (!m_pD2D->IsReady())
@@ -1436,9 +1488,14 @@ void WeaselPanel::DoPaint() {
   }
 
   auto hrEnd = m_pD2D->dc->EndDraw();
-  if (!skin_ok || FAILED(hrEnd))
+  if (!skin_ok && SUCCEEDED(hrEnd))
     disable_skin();
   if (FAILED(hrEnd)) {
+    // Rebind on a replacement target. Only a repeat failure warrants
+    // discarding the skin and its margins.
+    m_nova.TrimDeviceResources();
+    if (m_paintRecoveryCount)
+      disable_skin();
     DEBUG << "EndDraw failed: " << HRESULTToString(hrEnd);
     DeviceResources::Get().Reset();
     m_pD2D->InitDirect2D();
@@ -1454,7 +1511,7 @@ void WeaselPanel::DoPaint() {
   HRESULT hrPresent = m_pD2D->swapChain->Present(0, 0);
   if (FAILED(hrPresent)) {
     DEBUG << "Present failed: " << HRESULTToString(hrPresent);
-    disable_skin();
+    m_nova.TrimDeviceResources();
     DeviceResources::Get().Reset();
     m_pD2D->InitDirect2D();
     if (m_pD2D->IsReady() && m_paintRecoveryCount < 1) {
@@ -1905,6 +1962,7 @@ void WeaselPanel::OnDestroy() {
   m_nova_anchored = false;
   m_nova_hover = m_nova_pressed = -1;
   m_nova.Reset();
+  m_inputFocused = m_rebuildOnShow = false;
   m_layout.reset();
   ++m_layoutGeneration;
   // The next HWND starts with a small placeholder size.
@@ -2247,12 +2305,28 @@ LRESULT WeaselPanel::MsgHandler(HWND hwnd,
         }
       }
       break;
+    case UI::kInputFocus:
+      m_inputFocused = wParam != 0;
+      if (m_inputFocused)
+        _PreloadSkin();
+      else
+        _UpdateSkinGap();
+      return 0;
+    case WM_COMPACTING:
+      if (m_nova.WaitingForContent()) {
+        _EndSkinGap();
+        m_nova.Hibernate();
+      }
+      return 0;
     case nova_theme::kThemeChanged:
-      if (m_skinDeadline) {
+      nova_theme::refresh_requested = true;
+      if (!::IsWindowVisible(hwnd)) {
         _EndSkinGap();
         m_nova.Reset();
+        m_rebuildOnShow = m_rebuildOnShow || m_nova_active;
+        m_nova_active = false;
+        _PreloadSkin();
       }
-      nova_theme::refresh_requested = true;
       m_theme_refresh_pending = m_nova_pressed >= 0;
       if (!m_theme_refresh_pending && m_nova_active &&
           ::IsWindowVisible(hwnd) && _NovaWanted())
@@ -2261,9 +2335,12 @@ LRESULT WeaselPanel::MsgHandler(HWND hwnd,
     case NovaRenderer::kSkinReady:
       // An old notification can only wake the current view. Never show a
       // hidden panel or disturb a hit between button down and button up.
-      if (m_nova_active && m_nova_pressed < 0 && m_nova.SkinReady() &&
-          ::IsWindowVisible(hwnd) && _NovaWanted())
-        _Refresh(true);
+      if (m_nova.SkinReady()) {
+        if (!::IsWindowVisible(hwnd))
+          _PrepareSkinDevice();
+        else if (m_nova_active && m_nova_pressed < 0 && _NovaWanted())
+          _Refresh(true);
+      }
       return 0;
     case WM_WEASEL_REFRESH:
       m_refreshPending = false;

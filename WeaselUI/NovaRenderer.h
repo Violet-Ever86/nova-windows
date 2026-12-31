@@ -56,6 +56,16 @@ class NovaRenderer {
                     const Style& style,
                     double max_width,
                     bool upward);
+  // No view, text or timers are required for preloading. The UI thread owns
+  // device resources even when the CPU artwork was decoded by a worker.
+  void Preload(const Style& style);
+  bool PrepareDevice(ID2D1RenderTarget* target);
+  void TrimDeviceResources();
+  // Evict decoded images as well. Only a small, revision-specific scene
+  // checkpoint and the theme identity survive until the next preload.
+  void Hibernate();
+  void Suspend(ULONGLONG now = GetTickCount64());
+  void Resume(ULONGLONG now = GetTickCount64());
   void Reset();
   // Empty frames have no paint or hit targets. The panel bounds the lifetime
   // of any retained artwork or in-flight request.
