@@ -122,6 +122,9 @@ int wmain(int argc, wchar_t** argv) {
     tick += 1000;
     Check(nova_theme::current(&resolved) != animated && resolved == selected,
           "motion component installed");
+    fs::rename(folder / L"motion.novafx", folder / L"focus.novafx");
+    tick += 1000;
+    Check(nova_theme::current(&resolved) && resolved == selected, "focus decoration alone");
     std::cout << "Theme cache tests passed\n";
   } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';

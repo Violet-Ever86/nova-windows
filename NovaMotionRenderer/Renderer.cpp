@@ -30,7 +30,8 @@ struct Track {
 
   bool Read(IWICImagingFactory* factory,
             const fs::path& path,
-            const std::string& digest) {
+            const std::string& digest,
+            bool focus = false) {
     std::string bytes;
     if (digest.empty() || !ReadFileBytes(path, NOVA_FX_MAX_BYTES, bytes) ||
         np::sha256(bytes) != np::lower(digest))
@@ -40,7 +41,7 @@ struct Track {
         nova_fx_open(reinterpret_cast<const uint8_t*>(bytes.data()),
                      bytes.size(), &info),
         nova_fx_free);
-    if (!parsed)
+    if (!parsed || (info.anchor >= NOVA_FX_STAMP) != focus)
       return false;
     bytes.erase(0, info.png_offset);
     size_t budget = NOVA_FX_MAX_PIXELS;
@@ -88,8 +89,9 @@ struct Track {
 };
 
 struct Player {
-  Track motion;
+  Track motion, focus;
   NovaFxScene scene{};
+  NovaFxFocus state{};
 };
 
 void* WINAPI Open(const wchar_t* path) noexcept {
@@ -118,8 +120,11 @@ void* WINAPI Open(const wchar_t* path) noexcept {
                                 CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory))))
       return nullptr;
     auto player = std::make_unique<Player>();
-    if (player->motion.Read(factory.Get(), dir / L"motion.novafx",
-                            hashes["motion.novafx"]))
+    player->motion.Read(factory.Get(), dir / L"motion.novafx",
+                        hashes["motion.novafx"]);
+    player->focus.Read(factory.Get(), dir / L"focus.novafx",
+                       hashes["focus.novafx"], true);
+    if (player->motion.spec || player->focus.spec)
       return player.release();
   } catch (...) {
     // Never throw across the host boundary.
@@ -140,6 +145,8 @@ BOOL WINAPI Arrange(void* handle,
   auto& player = *static_cast<Player*>(handle);
   const auto& p = regions->panel_rect;
   player.scene.panel = p;
+  if (!player.motion.spec)
+    return player.focus.spec != nullptr;
   NovaFxFrame frame{};
   if (!nova_fx_sample(player.motion.spec.get(), &player.scene, &frame))
     return FALSE;
@@ -158,9 +165,37 @@ BOOL WINAPI Paint(void* handle,
   auto& player = *static_cast<Player*>(handle);
   player.scene.elapsed_ms = clock->elapsed_ms;
   player.scene.quiet_ms = clock->quiet_ms;
+  *next_ms = 0;
+  if (!player.motion.spec)
+    return TRUE;
   NovaFxFrame frame{};
   if (!nova_fx_sample(player.motion.spec.get(), &player.scene, &frame) ||
       !player.motion.Draw(target, frame, clock->card_radius))
+    return FALSE;
+  *next_ms = frame.next_ms;
+  return TRUE;
+}
+
+void WINAPI ResetFocus(void* handle) noexcept {
+  if (handle)
+    static_cast<Player*>(handle)->state = {};
+}
+
+BOOL WINAPI PaintFocus(void* handle,
+                       ID2D1RenderTarget* target,
+                       const NovaUIRect* focus,
+                       BOOL reduced,
+                       UINT* next_ms) noexcept {
+  if (!handle || !target || !next_ms)
+    return FALSE;
+  *next_ms = 0;
+  auto& player = *static_cast<Player*>(handle);
+  NovaFxFrame frame{};
+  if (!player.focus.spec ||
+      !nova_fx_focus_sample(player.focus.spec.get(), &player.state,
+                            &player.scene, focus, reduced, &frame))
+    return TRUE;
+  if (!player.focus.Draw(target, frame, 0))
     return FALSE;
   *next_ms = frame.next_ms;
   return TRUE;
@@ -174,4 +209,11 @@ NovaMotionGetApi(UINT version) noexcept {
                                         nova_motion::Arrange,
                                         nova_motion::Paint};
   return version == nova_motion::kVersion ? &api : nullptr;
+}
+
+extern "C" __declspec(dllexport) const nova_motion::FocusApi* WINAPI
+NovaMotionGetFocusApi(UINT version) noexcept {
+  static constexpr nova_motion::FocusApi api{nova_motion::ResetFocus,
+                                             nova_motion::PaintFocus};
+  return version == nova_motion::kFocusVersion ? &api : nullptr;
 }

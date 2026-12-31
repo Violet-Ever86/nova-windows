@@ -22,4 +22,18 @@ struct Api {
   (void* handle, ID2D1RenderTarget* target, const Clock* clock, UINT* next_ms);
 };
 using GetApi = const Api*(WINAPI*)(UINT version);
+
+// Optional extension, queried separately. Older modules keep playing the
+// background. The only new layout input is the selected box, never its text.
+inline constexpr UINT kFocusVersion = 1;
+struct FocusApi {
+  void(WINAPI* reset)(void* handle);
+  BOOL(WINAPI* paint)
+  (void* handle,
+   ID2D1RenderTarget* target,
+   const NovaUIRect* focus,
+   BOOL reduced,
+   UINT* next_ms);
+};
+using GetFocusApi = const FocusApi*(WINAPI*)(UINT version);
 }  // namespace nova_motion

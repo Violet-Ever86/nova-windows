@@ -84,6 +84,7 @@ struct SkinInstance {
   void* handle = nullptr;
   HMODULE motion_module = nullptr;
   const nova_motion::Api* motion_api = nullptr;
+  const nova_motion::FocusApi* focus_api = nullptr;
   void* motion = nullptr;
   SkinInstance* next = nullptr;
 
@@ -143,7 +144,8 @@ SkinPtr OpenSkin(const std::filesystem::path& theme) {
     return {};
   const auto dir = theme.parent_path();
   const bool images = IsRegularFile(dir / L"skin.yaml");
-  const bool effects = IsRegularFile(dir / L"motion.novafx");
+  const bool focus = IsRegularFile(dir / L"focus.novafx");
+  const bool effects = focus || IsRegularFile(dir / L"motion.novafx");
   if (!images && !effects)
     return {};
   // Never search the hosting application, working directory or skin package.
@@ -173,6 +175,13 @@ SkinPtr OpenSkin(const std::filesystem::path& theme) {
     skin->motion = load(file.parent_path() / L"NovaMotionRenderer.dll",
                         "NovaMotionGetApi", nova_motion::kVersion,
                         skin->motion_module, skin->motion_api);
+    if (focus && skin->motion) {
+      auto get = reinterpret_cast<nova_motion::GetFocusApi>(
+          GetProcAddress(skin->motion_module, "NovaMotionGetFocusApi"));
+      const auto* api = get ? get(nova_motion::kFocusVersion) : nullptr;
+      if (api && api->paint && api->reset)
+        skin->focus_api = api;
+    }
   }
   if (!skin->handle && !skin->motion)
     return {};
@@ -472,6 +481,8 @@ void NovaRenderer::MotionActivity(ULONGLONG now) {
 }
 
 void NovaRenderer::ResetMotion() {
+  if (impl_->skin && impl_->skin->motion && impl_->skin->focus_api)
+    impl_->skin->focus_api->reset(impl_->skin->motion);
   impl_->motion_delay = 0;
   impl_->started = impl_->activity = 0;
 }
@@ -883,8 +894,12 @@ bool NovaRenderer::Paint(ID2D1RenderTarget* rt, float scale, int hover,
   };
   const NovaUIHit* hovered =
       (hover >= 0 && hover < v.hit_count) ? &v.hits[hover] : nullptr;
+  const bool decorate = d.skin && d.skin->motion && d.skin->focus_api;
+  const auto* selection = decorate ? nova_ui_layout_selected_char_box(d.layout) : nullptr;
   for (int i = 0; i < v.box_count; i++) {
     const NovaUIBox& b = v.boxes[i];
+    if (&b == selection)
+      continue;
     const bool is_hovered =
         (b.color == NOVA_COLOR_ALT_FILL && hovered &&
          b.rect.x == hovered->rect.x && b.rect.y == hovered->rect.y &&
@@ -914,6 +929,20 @@ bool NovaRenderer::Paint(ID2D1RenderTarget* rt, float scale, int hover,
       rt->DrawRectangle(r, brush.Get(), w);
   }
 
+  // Leave the actual selection and the original hit map in place. The
+  // decoration is above candidate fills but always below live text.
+  if (decorate) {
+    const auto* box = nova_ui_layout_focus_box(d.layout);
+    UINT delay = 0;
+    if (!d.skin->focus_api->paint(d.skin->motion, rt, box ? &box->rect : nullptr,
+                                   !animate, &delay)) {
+      d.skin->focus_api = nullptr;
+    } else if (animate && delay && (!d.motion_delay || delay < d.motion_delay)) {
+      d.motion_delay = delay;
+    }
+  }
+  if (selection)
+    fill(*selection, selection->color);
   Impl& dm = *const_cast<Impl*>(impl_);
   for (int i = 0; i < v.run_count; i++) {
     const NovaUIRun& r = v.runs[i];

@@ -1307,6 +1307,8 @@ void update_details() {
             L"安装包中选装静态皮肤组件。";
       }
     }
+    if (p->usable() && p->has_focus_decoration)
+      meta += L"\n含候选框装饰，随当前选中词显示。";
     if (p->usable() && p->has_motion) {
       const auto state = skin_component::inspect(skin_component::component_path(true));
       if (state == skin_component::State::Installed) {

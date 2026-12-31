@@ -23,3 +23,9 @@ WeaselUI\tests\skin-host.cmd output\NovaSkinRenderer.dll ..\Nova-skin-studio\tes
 WeaselUI\tests\panel-mask.cmd output\NovaSkinRenderer.dll ..\Nova-skin-studio\tests\fixtures\grid-lamp\grid-lamp-static
 WeaselDeployer\tests\appearance.cmd ..\Nova-skin-studio\tests\fixtures\appearance-v1 "" output\NovaSkinRenderer.dll
 ~~~
+
+## 候选框装饰
+
+focus.novafx 可单独存在，也可以搭配 motion.novafx。两者都由动效组件处理，与静态框体的 skin.yaml 互相独立。动效组件通过单独的 NovaMotionGetFocusApi 入口声明选框支持，旧版动效组件仍可绘制背景。每个附件独立检查摘要、类型和解码结果。
+
+排版完成后，宿主把 nova_ui_layout_focus_box 对应的矩形交给组件。装饰覆盖选中底色，选字反色、光标和文字保持在上层。没有选中项或刚隐藏时清除上一次移动状态。两个附件共用一个重绘计时器，取最先到期的帧。测试覆盖单独安装选框、与背景组合、摘要不一致、切词、禁用动画和边界裁切。

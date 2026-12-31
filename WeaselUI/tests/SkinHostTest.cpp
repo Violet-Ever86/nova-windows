@@ -383,6 +383,42 @@ void test_motion(Graphics& g, const fs::path& dll, const fs::path& root,
     live.Reset();
     REQUIRE(!live.has_motion() && !live.NextMotionFrame());
   }
+  const auto focus = dir / "focus-only";
+  fs::copy(root / "grid-lamp-base", focus, fs::copy_options::recursive);
+  const auto glass = "NOVAFX 1\nanchor=glide\ncolumns=1\ndurations=60\ntravel_ms=300\n\n" +
+                     std::string(png, sizeof(png) - 1);
+  for (const auto& folder : {mixed, focus}) {
+    std::ofstream(folder / "focus.novafx", std::ios::binary) << glass;
+    std::ofstream(folder / "manifest.yaml", std::ios::app | std::ios::binary)
+        << "\n  focus.novafx: " << nova_plugins::sha256(glass) << "\n";
+  }
+  {
+    NovaRenderer live;
+    const auto s = style(focus);
+    auto selection = list;
+    auto select = [&](int i) {
+      selection.highlighted = i;
+      REQUIRE(live.BuildContent(g.dw.Get(), &selection, s, 600, false));
+    };
+    select(0);
+    REQUIRE(live.has_motion() && live.width() == plain.width());
+    compare(plain, live);
+    auto first = g.draw(live, 1.f, false, 1000);
+    REQUIRE(first != g.draw(plain, 1.f, false) && !live.NextMotionFrame());
+    select(1);
+    auto departure = g.draw(live, 1.f, false, 1200);
+    REQUIRE(live.NextMotionFrame() == 34);
+    auto mid = g.draw(live, 1.f, false, 1350);
+    REQUIRE(departure != mid && live.NextMotionFrame() == 34);
+    auto end = g.draw(live, 1.f, false, 1500);
+    REQUIRE(mid != end && !live.NextMotionFrame());
+    compare(plain, live);
+    select(0);
+    REQUIRE(g.draw(live, 1.f, false, 1530, false) == first && !live.NextMotionFrame());
+    select(-1);
+    g.draw(live, 1.f, false, 1560);
+    REQUIRE(!live.NextMotionFrame());
+  }
   fs::copy_file(dll, nova_theme::component);
   {
     NovaRenderer both;
@@ -391,6 +427,27 @@ void test_motion(Graphics& g, const fs::path& dll, const fs::path& root,
     compare(plain, both);
     g.draw(both, 1.f);
     REQUIRE(both.NextMotionFrame() == 40);
+    // Keep the timer from the earlier of the two independent tracks.
+    const auto s = style(mixed);
+    build(both, s);
+    g.draw(both, 1.f, false, 1000);
+    auto selected = list;
+    selected.highlighted = 1;
+    REQUIRE(both.BuildContent(g.dw.Get(), &selected, s, 600, false));
+    g.draw(both, 1.f, false, 1005);
+    REQUIRE(both.NextMotionFrame() == 34);
+    g.draw(both, 1.f, false, 1035);
+    REQUIRE(both.NextMotionFrame() == 5);
+    g.draw(both, 1.f, false, 1310);
+    REQUIRE(!both.NextMotionFrame());
+  }
+  std::ofstream(mixed / "focus.novafx", std::ios::app | std::ios::binary) << "!";
+  {
+    NovaRenderer background;
+    build(background, style(mixed));
+    REQUIRE(background.has_motion());
+    g.draw(background, 1.f);
+    REQUIRE(background.NextMotionFrame() == 40);
   }
   std::ofstream(mixed / "motion.novafx", std::ios::app | std::ios::binary) << "!";
   {
