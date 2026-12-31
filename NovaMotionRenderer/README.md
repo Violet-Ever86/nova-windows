@@ -2,6 +2,8 @@
 
 ## v2-pre · 生命周期
 
+[效果分配与验收](AGENTS.md) · [首帧对照测试与逐组数据](../docs/benchmarks/v2-pre.2/README.md)
+
 `NovaMotionGetLifecycleApi(1)` 与 `NovaMotionGetCheckpointApi(1)` 独立查询。现有 v1 接口、包格式与摘要校验规则保持不变。没有生命周期接口的旧宿主继续使用按会话计时的路径。
 
 组件在 [Lifecycle.h](Lifecycle.h) 中为通过共享格式校验的命令与图集锚点注册生命周期，按效果分配以下状态。作者通过原有命令及参数选择效果，不需要给素材加字段。
