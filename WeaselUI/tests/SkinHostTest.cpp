@@ -50,7 +50,7 @@ struct Graphics {
                                         d2d.GetAddressOf())));
   }
   std::vector<BYTE> draw(NovaRenderer& r, float scale, bool checkLamp = true,
-                         ULONGLONG now = 1000, bool animate = true) {
+                         ULONGLONG now = 1000, bool animate = true, int hover = -1) {
     const UINT w = UINT(std::ceil(scale * r.width())),
                h = UINT(std::ceil(scale * r.height()));
     ComPtr<IWICBitmap> bitmap;
@@ -61,7 +61,7 @@ struct Graphics {
         bitmap.Get(), D2D1::RenderTargetProperties(), &target)));
     target->BeginDraw();
     target->Clear(D2D1::ColorF(0, 0.0f));
-    REQUIRE(r.Paint(target.Get(), scale, -1, animate, now));
+    REQUIRE(r.Paint(target.Get(), scale, hover, animate, now));
     REQUIRE(SUCCEEDED(target->EndDraw()));
     std::vector<BYTE> pix(w * h * 4);
     REQUIRE(SUCCEEDED(
@@ -491,6 +491,94 @@ void test_motion(Graphics& g, const fs::path& dll, const fs::path& root,
                           actual.size() - skip) == 0);
     }
     std::cout << "PASS v2 slots + viewport + focus, fixed band clipping and hit maps\n";
+
+    // The exact same tree shifts in both axes. Compare changed pixels at
+    // two instants, independently of theme colors and host font metrics.
+    for (const std::string name : {"main_row", "candidate_list", "current"}) {
+      const auto folder = dir / name;
+      fs::copy(root / "grid-lamp-base", folder, fs::copy_options::recursive);
+      const bool current = name == "current", main = name == "main_row";
+      add(folder, current ? "focus.novafx" : "motion.novafx",
+          std::string("NOVAFX 1\nanchor=") + (current ? "stamp" : "background") +
+              "\ntarget=" + name + "\ncolumns=3\ndurations=80,80,80\n\n" + artwork);
+      // An opaque slot image must not conceal list-targeted artwork.
+      add(folder, "art.png", artwork);
+      add(folder, "skin.yaml",
+          "version: 2\ncandidates_skin: {image: art.png, slice: [1,0,1,0]}\n");
+      const auto themed = style(folder);
+      for (auto mode : {"segmented", "classic", "horizontal", "input_box"}) {
+        REQUIRE(nova_ui_theme_set(themed.theme.get(), "layout/mode", mode));
+        REQUIRE(nova_ui_theme_set(fallback.theme.get(), "layout/mode", mode));
+        REQUIRE(nova_ui_theme_set(themed.theme.get(), "style/highlight", "text"));
+        REQUIRE(nova_ui_theme_set(fallback.theme.get(), "style/highlight", "text"));
+        for (bool up : {false, true}) {
+          NovaRenderer live, original;
+          auto rebuild = [&] {
+            REQUIRE(live.BuildContent(g.dw.Get(), &tree, themed, 620, up));
+            REQUIRE(original.BuildContent(g.dw.Get(), &tree, fallback, 620, up));
+            REQUIRE(live.has_motion());
+            compare(original, live);
+          };
+          block.alt_count = 0;
+          block.has_current = 0;
+          rebuild();
+          g.draw(live, 1.f, false, 1000);
+          REQUIRE(live.NextMotionFrame() == (main ? 80u : 0u));
+          block.alt_count = 2;
+          block.has_current = 1;
+          for (int active : {1, 2}) {
+            block.current = active;
+            rebuild();
+            NovaUIHit h{};
+            NovaUIRect items[2]{};
+            int pins = 0, first = -1;
+            for (int i = 0; live.GetHit(i, &h); ++i) {
+              if (h.action != NOVA_ACTION_PIN)
+                continue;
+              if (!pins)
+                first = i;
+              REQUIRE(pins < 2);
+              items[pins++] = h.rect;
+            }
+            REQUIRE(pins == 2);
+            const ULONGLONG now = 1000 + 240 * active;
+            auto red = g.draw(live, 1.f, false, now);
+            REQUIRE(live.NextMotionFrame() == 80);
+            auto green = g.draw(live, 1.f, false, now + 80);
+            REQUIRE(red != green);
+            const size_t width = size_t(std::ceil(live.width()));
+            int changed[2]{};
+            for (size_t n = 0; n < red.size() / 4; ++n) {
+              if (!std::memcmp(&red[4 * n], &green[4 * n], 4))
+                continue;
+              double x = double(n % width) - live.content_left() + .5;
+              double y = double(n / width) - live.content_top() + .5;
+              for (int p = 0; p < 2; ++p) {
+                const auto& b = items[p];
+                if (x > b.x + 3 && x < b.x + b.width - 3 &&
+                    y > b.y + 5 && y < b.y + b.height - 5)
+                  ++changed[p];
+              }
+            }
+            for (int p = 0; p < 2; ++p)
+              REQUIRE((changed[p] > 0) == (!main && (!current || p + 1 == active)));
+            if (name == "candidate_list")
+              REQUIRE(g.draw(live, 1.f, false, now + 80, true, first) != green);
+            REQUIRE(g.draw(live, 1.f, false, now + 90, false) == red);
+            REQUIRE(!live.NextMotionFrame());
+          }
+          block.has_current = 0;
+          rebuild();
+          g.draw(live, 1.f, false, 2000);
+          REQUIRE(bool(live.NextMotionFrame()) == !current);
+          block.alt_count = 0;
+          rebuild();
+          g.draw(live, 1.f, false, 2100);
+          REQUIRE(bool(live.NextMotionFrame()) == main);
+        }
+      }
+    }
+    std::cout << "PASS targeted main row, list and current item: visible pixels, hover, timing and hit maps\n";
   }
   {
     NovaRenderer both;

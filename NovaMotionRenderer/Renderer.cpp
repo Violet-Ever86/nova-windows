@@ -96,6 +96,7 @@ struct Track {
 struct Player {
   Track motion, focus;
   NovaFxScene scene{};
+  NovaUIRect motion_area{}, current{};
   bool upward = false;
   NovaFxFocus state{};
 };
@@ -152,8 +153,15 @@ BOOL WINAPI Arrange(void* handle,
   const auto& p = regions->panel_rect;
   player.scene.panel = p;
   player.upward = regions->upward != 0;
+  player.motion_area = {};
+  player.current = {};
   if (!player.motion.spec)
     return player.focus.spec != nullptr;
+  // New targets never add margins. They remain hidden on a v1 host that
+  // cannot supply the additional geometry via the optional TargetApi.
+  if (nova_fx_target(player.motion.spec.get()) != NOVA_FX_TARGET_DEFAULT)
+    return TRUE;
+  player.motion_area = p;
   NovaFxFrame frame{};
   if (!nova_fx_sample_layout(player.motion.spec.get(), &player.scene,
                              player.upward, &frame))
@@ -162,6 +170,28 @@ BOOL WINAPI Arrange(void* handle,
   extra->right =
       float((std::max)(0., frame.dst.x + frame.dst.width - p.x - p.width));
   return TRUE;
+}
+
+BOOL WINAPI SelectTargets(void* handle,
+                          const NovaUIRegions* regions,
+                          const NovaUIRect* current) noexcept {
+  if (!handle || !regions)
+    return FALSE;
+  auto& player = *static_cast<Player*>(handle);
+  if (nova_fx_target(player.focus.spec.get()) == NOVA_FX_TARGET_CURRENT) {
+    if (current)
+      player.current = *current;
+    else
+      player.state = {};
+  }
+  const auto target = nova_fx_target(player.motion.spec.get());
+  if (target == NOVA_FX_TARGET_MAIN_ROW)
+    player.motion_area = regions->main_row_rect;
+  if (target == NOVA_FX_TARGET_CANDIDATE_LIST && regions->has_candidate_list) {
+    player.motion_area = regions->candidate_list_rect;
+    return TRUE;
+  }
+  return FALSE;
 }
 
 BOOL WINAPI Paint(void* handle,
@@ -174,12 +204,16 @@ BOOL WINAPI Paint(void* handle,
   player.scene.elapsed_ms = clock->elapsed_ms;
   player.scene.quiet_ms = clock->quiet_ms;
   *next_ms = 0;
-  if (!player.motion.spec)
+  if (!player.motion.spec || player.motion_area.width <= 0 ||
+      player.motion_area.height <= 0)
     return TRUE;
+  // Only the background is cropped. Focus travel still uses the full panel.
+  auto scene = player.scene;
+  scene.panel = player.motion_area;
   NovaFxFrame frame{};
-  if (!nova_fx_sample_layout(player.motion.spec.get(), &player.scene,
+  if (!nova_fx_sample_layout(player.motion.spec.get(), &scene,
                              player.upward, &frame) ||
-      !player.motion.Draw(target, frame, clock->card_radius, &player.scene.panel))
+      !player.motion.Draw(target, frame, clock->card_radius, &scene.panel))
     return FALSE;
   *next_ms = frame.next_ms;
   return TRUE;
@@ -200,6 +234,8 @@ BOOL WINAPI PaintFocus(void* handle,
   *next_ms = 0;
   auto& player = *static_cast<Player*>(handle);
   NovaFxFrame frame{};
+  if (nova_fx_target(player.focus.spec.get()) == NOVA_FX_TARGET_CURRENT)
+    focus = player.current.width > 0 ? &player.current : nullptr;
   if (!player.focus.spec ||
       !nova_fx_focus_sample(player.focus.spec.get(), &player.state,
                             &player.scene, focus, reduced, &frame))
@@ -225,4 +261,10 @@ NovaMotionGetFocusApi(UINT version) noexcept {
   static constexpr nova_motion::FocusApi api{nova_motion::ResetFocus,
                                              nova_motion::PaintFocus};
   return version == nova_motion::kFocusVersion ? &api : nullptr;
+}
+
+extern "C" __declspec(dllexport) const nova_motion::TargetApi* WINAPI
+NovaMotionGetTargetApi(UINT version) noexcept {
+  static constexpr nova_motion::TargetApi api{nova_motion::SelectTargets};
+  return version == nova_motion::kTargetVersion ? &api : nullptr;
 }

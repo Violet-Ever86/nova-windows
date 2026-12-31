@@ -36,4 +36,14 @@ struct FocusApi {
    UINT* next_ms);
 };
 using GetFocusApi = const FocusApi*(WINAPI*)(UINT version);
+
+// Called after arrange. The DLL copies geometry only. TRUE asks the host
+// to paint motion over the candidate backgrounds and before highlights,
+// with the candidate radius in Clock. Older hosts skip targeted tracks.
+inline constexpr UINT kTargetVersion = 1;
+struct TargetApi {
+  BOOL(WINAPI* select)
+  (void* handle, const NovaUIRegions* regions, const NovaUIRect* current);
+};
+using GetTargetApi = const TargetApi*(WINAPI*)(UINT version);
 }  // namespace nova_motion

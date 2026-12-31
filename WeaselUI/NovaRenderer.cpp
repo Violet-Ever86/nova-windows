@@ -85,6 +85,8 @@ struct SkinInstance {
   HMODULE motion_module = nullptr;
   const nova_motion::Api* motion_api = nullptr;
   const nova_motion::FocusApi* focus_api = nullptr;
+  const nova_motion::TargetApi* target_api = nullptr;
+  bool list_motion = false;
   void* motion = nullptr;
   SkinInstance* next = nullptr;
 
@@ -175,6 +177,13 @@ SkinPtr OpenSkin(const std::filesystem::path& theme) {
     skin->motion = load(file.parent_path() / L"NovaMotionRenderer.dll",
                         "NovaMotionGetApi", nova_motion::kVersion,
                         skin->motion_module, skin->motion_api);
+    if (skin->motion) {
+      auto get = reinterpret_cast<nova_motion::GetTargetApi>(
+          GetProcAddress(skin->motion_module, "NovaMotionGetTargetApi"));
+      const auto* api = get ? get(nova_motion::kTargetVersion) : nullptr;
+      if (api && api->select)
+        skin->target_api = api;
+    }
     if (focus && skin->motion) {
       auto get = reinterpret_cast<nova_motion::GetFocusApi>(
           GetProcAddress(skin->motion_module, "NovaMotionGetFocusApi"));
@@ -727,6 +736,9 @@ bool NovaRenderer::BuildContent(IDWriteFactory* dwrite,
     if (d.skin->motion) {
       nova_skin::Insets motion{};
       if (d.regions && d.skin->motion_api->arrange(d.skin->motion, d.regions, &motion)) {
+        d.skin->list_motion =
+            d.skin->target_api && d.skin->target_api->select(
+                d.skin->motion, d.regions, nova_ui_layout_current_rect(d.layout));
         auto& e = d.decoration.extra;
         e.left = (std::max)(e.left, motion.left);
         e.right = (std::max)(e.right, motion.right);
@@ -801,18 +813,21 @@ bool NovaRenderer::Paint(ID2D1RenderTarget* rt, float scale, int hover,
       fill(card, NOVA_COLOR_CARD);
     }
   }
-  if (d.skin && d.skin->motion) {
+  const bool list_motion = d.skin && d.skin->motion && d.skin->list_motion;
+  auto paint_motion = [&] {
     if (!d.started || d.started > now)
       d.started = d.activity = now;
     const nova_motion::Clock clock{
         animate ? now - d.started : 0,
         animate && now >= d.activity ? now - d.activity : 0,
-        float(nova_ui_style_corner_radius(&d.ui))};
+        float(list_motion ? d.ui.chip_radius : nova_ui_style_corner_radius(&d.ui))};
     if (!d.skin->motion_api->paint(d.skin->motion, rt, &clock, &d.motion_delay))
       d.skin->DropMotion();
     if (!animate)
       d.motion_delay = 0;
-  }
+  };
+  if (d.skin && d.skin->motion && !list_motion)
+    paint_motion();
   if (d.regions && d.regions->has_divider) {
     const auto& r = *d.regions;
     brush->SetColor(ColorOf(theme, NOVA_COLOR_DIVIDER));
@@ -892,6 +907,19 @@ bool NovaRenderer::Paint(ID2D1RenderTarget* rt, float scale, int hover,
         return false;
     }
   };
+  // A list-specific background needs to remain visible over both v2 art
+  // and regular list fills. Keep hover, selection and all text above it.
+  auto list_base = [&](int i) {
+    return list_motion && v.box_roles &&
+           (v.box_roles[i] == NOVA_BOX_ROLE_CANDIDATE_CARD ||
+            v.box_roles[i] == NOVA_BOX_ROLE_ALT_CELL);
+  };
+  if (list_motion) {
+    for (int i = 0; i < v.box_count; ++i)
+      if (list_base(i) && !box_suppressed(i))
+        fill(v.boxes[i], v.boxes[i].color);
+    paint_motion();
+  }
   const NovaUIHit* hovered =
       (hover >= 0 && hover < v.hit_count) ? &v.hits[hover] : nullptr;
   const bool decorate = d.skin && d.skin->motion && d.skin->focus_api;
@@ -905,7 +933,7 @@ bool NovaRenderer::Paint(ID2D1RenderTarget* rt, float scale, int hover,
          b.rect.x == hovered->rect.x && b.rect.y == hovered->rect.y &&
          b.rect.width == hovered->rect.width &&
          b.rect.height == hovered->rect.height);
-    if (!is_hovered && box_suppressed(i))
+    if (!is_hovered && (list_base(i) || box_suppressed(i)))
       continue;
     fill(b, is_hovered ? NOVA_COLOR_ALT_HOVER : b.color);
   }
