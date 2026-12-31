@@ -1,4 +1,5 @@
 #include <NovaTheme.h>
+#include <NovaPlugins.h>
 #include <wincodec.h>
 
 #include <cmath>
@@ -48,7 +49,8 @@ struct Graphics {
     REQUIRE(SUCCEEDED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED,
                                         d2d.GetAddressOf())));
   }
-  std::vector<BYTE> draw(NovaRenderer& r, float scale, bool checkLamp = true) {
+  std::vector<BYTE> draw(NovaRenderer& r, float scale, bool checkLamp = true,
+                         ULONGLONG now = 1000, bool animate = true) {
     const UINT w = UINT(std::ceil(scale * r.width())),
                h = UINT(std::ceil(scale * r.height()));
     ComPtr<IWICBitmap> bitmap;
@@ -59,7 +61,7 @@ struct Graphics {
         bitmap.Get(), D2D1::RenderTargetProperties(), &target)));
     target->BeginDraw();
     target->Clear(D2D1::ColorF(0, 0.0f));
-    REQUIRE(r.Paint(target.Get(), scale, -1));
+    REQUIRE(r.Paint(target.Get(), scale, -1, animate, now));
     REQUIRE(SUCCEEDED(target->EndDraw()));
     std::vector<BYTE> pix(w * h * 4);
     REQUIRE(SUCCEEDED(
@@ -314,6 +316,96 @@ void test_async(Graphics& g,
                "coalescing and destruction\n";
 }
 
+// Exercise both DLLs in isolation. The atlas consists of three RGBA
+// pixels (red, green, blue). Only the first two form the active loop.
+void test_motion(Graphics& g, const fs::path& dll, const fs::path& root,
+                 const NovaUIContent& list) {
+  const auto component = dll.parent_path() / L"NovaMotionRenderer.dll";
+  if (!fs::exists(component)) {
+    std::cout << "Motion component not supplied, static-only host\n";
+    return;
+  }
+  const auto dir = fs::current_path() /
+                   ("effects-" + std::to_string(GetCurrentProcessId()) + "-" +
+                    std::to_string(GetTickCount64()));
+  REQUIRE(fs::create_directory(dir));
+  const auto mixed = dir / "mixed";
+  fs::copy(root / "grid-lamp-static", mixed, fs::copy_options::recursive);
+  constexpr char png[] =
+      "\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48"
+      "\x44\x52\x00\x00\x00\x03\x00\x00\x00\x01\x08\x06\x00\x00"
+      "\x00\x1b\xe0\x14\xb4\x00\x00\x00\x12\x49\x44\x41\x54\x78"
+      "\x9c\x63\xf8\xcf\xc0\xf0\x1f\x0c\x19\xfe\xff\x07\x00\x23"
+      "\xe9\x05\xfb\x70\x95\x9d\x62\x00\x00\x00\x00\x49\x45\x4e"
+      "\x44\xae\x42\x60\x82";
+  const auto bytes = "NOVAFX 1\nanchor=right\nwidth=30\ncolumns=3\n"
+                     "idle_ms=100\nidle_from=2\ndurations=40,60,90\n\n" +
+                     std::string(png, sizeof(png) - 1);
+  std::ofstream(mixed / "motion.novafx", std::ios::binary) << bytes;
+  std::ofstream(mixed / "manifest.yaml", std::ios::app | std::ios::binary)
+      << "\n  motion.novafx: " << nova_plugins::sha256(bytes) << "\n";
+  const auto base = style(root / "grid-lamp-base");
+  auto build = [&](NovaRenderer& host, const NovaRenderer::Style& s) {
+    REQUIRE(host.BuildContent(g.dw.Get(), &list, s, 600, false));
+  };
+  NovaRenderer plain;
+  build(plain, base);
+  nova_theme::component = dir / dll.filename();
+  {
+    NovaRenderer missing;
+    build(missing, style(mixed));
+    REQUIRE(!missing.has_skin() && !missing.NextMotionFrame());
+    compare(plain, missing);
+  }
+  fs::copy_file(component, dir / component.filename());
+  {
+    NovaRenderer live;
+    const auto s = style(mixed);
+    build(live, s);
+    REQUIRE(live.has_motion() && live.content_left() == 0);
+    REQUIRE(live.width() == plain.width() + 30);
+    compare(plain, live);
+    for (float scale : {1.f, 1.25f, 1.5f, 2.f}) {
+      live.ResetMotion();
+      const auto red = g.draw(live, scale, false, 1000);
+      REQUIRE(live.NextMotionFrame() == 40);
+      const auto green = g.draw(live, scale, false, 1040);
+      REQUIRE(green != red && live.NextMotionFrame() == 60);
+      build(live, s);
+      const auto blue = g.draw(live, scale, false, 1100);
+      REQUIRE(blue != green && blue != red && !live.NextMotionFrame());
+      live.MotionActivity(1200);
+      REQUIRE(g.draw(live, scale, false, 1200) == red && live.NextMotionFrame() == 40);
+      REQUIRE(g.draw(live, scale, false, 1250, false) == red && !live.NextMotionFrame());
+      live.ResetMotion();
+      REQUIRE(!live.NextMotionFrame());
+    }
+    live.Reset();
+    REQUIRE(!live.has_motion() && !live.NextMotionFrame());
+  }
+  fs::copy_file(dll, nova_theme::component);
+  {
+    NovaRenderer both;
+    build(both, style(mixed));
+    REQUIRE(both.has_motion() && both.content_left() > 0);
+    compare(plain, both);
+    g.draw(both, 1.f);
+    REQUIRE(both.NextMotionFrame() == 40);
+  }
+  std::ofstream(mixed / "motion.novafx", std::ios::app | std::ios::binary) << "!";
+  {
+    NovaRenderer corrupted;
+    build(corrupted, style(mixed));
+    REQUIRE(corrupted.has_skin() && !corrupted.has_motion());
+    g.draw(corrupted, 1.f);
+    REQUIRE(!corrupted.NextMotionFrame());
+  }
+  REQUIRE(!GetModuleHandleW((dir / component.filename()).c_str()));
+  nova_theme::component = dll;
+  fs::remove_all(dir);
+  std::cout << "PASS motion-only, mixed, reduced motion, idle, damaged and missing component\n";
+}
+
 void run(const fs::path& dll, const fs::path& root, const fs::path& exported) {
   const auto base = style(root / "grid-lamp-base"),
              full = style(root / "grid-lamp-static");
@@ -468,6 +560,7 @@ void run(const fs::path& dll, const fs::path& root, const fs::path& exported) {
     REQUIRE(fs::remove(tmp));
   }
   test_async(g, dll, base, full, list);
+  test_motion(g, dll, root, list);
   std::cout << "PASS " << g.draws << " D2D/WIC draws\n";
 }
 

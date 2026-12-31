@@ -106,6 +106,7 @@ struct Entry {
   fs::path path;
   std::wstring plugin_path;
   bool static_skin = false;
+  bool motion = false;
   bool dark = true;
   bool user = false;
   bool overrides_builtin = false;
@@ -170,6 +171,7 @@ std::vector<Entry> scan(bool with_user) {
       e.plugin_path = yaml.wstring();
       e.path = yaml;
       e.static_skin = p.has_static_skin;
+      e.motion = p.has_motion;
       e.dark = is_dark(t);
       e.user = false;
       nova_ui_theme_free(t);
@@ -193,7 +195,7 @@ std::vector<Entry> list_themes() {
     e.label = e.name;
     if (counts[e.name] > 1) {
       if (!e.plugin_path.empty())
-        e.label += e.static_skin ? L" · 静态皮肤" : L" · 基础主题";
+        e.label += e.motion ? L" · 动态皮肤" : e.static_skin ? L" · 静态皮肤" : L" · 基础主题";
       e.label += L"  (" + e.id + L")";
     }
   }
@@ -269,7 +271,10 @@ Sample& sample() {
   return s;
 }
 
+constexpr UINT_PTR kMotionPreviewTimer = 0x4e46;
 struct Preview {
+  bool frame_only = false;
+  BOOL animate = TRUE;
   nova_theme::ThemePtr theme;
   fs::path theme_path;
   weasel::NovaRenderer tree, list;
@@ -292,6 +297,8 @@ void set_preview_theme(HWND hwnd,
   const char* problems = theme ? nova_ui_theme_problems(theme.get()) : nullptr;
   p->theme_path = problems && !*problems ? path : fs::path();
   p->theme = std::move(theme);
+  p->frame_only = false;
+  KillTimer(hwnd, kMotionPreviewTimer);
   InvalidateRect(hwnd, NULL, FALSE);
 }
 
@@ -306,10 +313,14 @@ HRESULT draw_preview(HWND hwnd,
   style.skin_window = hwnd;
   constexpr double pad = 10;
   const double max_width = (std::max)(120., size.width / dpi_scale - 2 * pad);
-  const bool tree = p.tree.BuildContent(dwrite(), &sample().tree_content, style,
-                                        max_width, p.upward);
-  const bool list = p.list.BuildContent(dwrite(), &sample().list_content, style,
-                                        max_width, false);
+  const bool reuse = p.frame_only && !p.tree.SkinReady() && !p.list.SkinReady();
+  p.frame_only = false;
+  if (!reuse)
+    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &p.animate, 0);
+  const bool tree = reuse ? p.tree.width() > 0 :
+      p.tree.BuildContent(dwrite(), &sample().tree_content, style, max_width, p.upward);
+  const bool list = reuse ? p.list.width() > 0 :
+      p.list.BuildContent(dwrite(), &sample().list_content, style, max_width, false);
 
   rt->BeginDraw();
   // 面板浮在别的应用上面，背景按主题的深浅给一个接近的底色。
@@ -341,8 +352,9 @@ HRESULT draw_preview(HWND hwnd,
     cursor += ((horizontal ? panel.width() : panel.height()) + gap) * scale;
     rt->SetTransform(D2D1::Matrix3x2F::Translation(float(std::round(x)),
                                                    float(std::round(y))));
-    if (!panel.Paint(rt, float(scale), -1) && panel.has_skin()) {
+    if (!panel.Paint(rt, float(scale), -1, p.animate != FALSE) && panel.has_skin()) {
       panel.DisableSkin();
+      p.frame_only = false;
       InvalidateRect(hwnd, NULL, FALSE);
     }
   };
@@ -355,6 +367,7 @@ HRESULT draw_preview(HWND hwnd,
 }
 
 void paint_preview(HWND hwnd, Preview* p) {
+  KillTimer(hwnd, kMotionPreviewTimer);
   PAINTSTRUCT ps;
   BeginPaint(hwnd, &ps);
   RECT rc;
@@ -380,6 +393,11 @@ void paint_preview(HWND hwnd, Preview* p) {
     if (hr == D2DERR_RECREATE_TARGET) {
       p->rt.Reset();
       InvalidateRect(hwnd, NULL, FALSE);
+    } else if (SUCCEEDED(hr) && IsWindowVisible(hwnd)) {
+      UINT a = p->tree.NextMotionFrame(), b = p->list.NextMotionFrame();
+      UINT delay = a && b ? (std::min)(a, b) : a + b;
+      if (delay)
+        SetTimer(hwnd, kMotionPreviewTimer, (std::max)(34u, delay), nullptr);
     }
   }
   EndPaint(hwnd, &ps);
@@ -406,10 +424,34 @@ LRESULT CALLBACK preview_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
       }
       break;
+    case WM_TIMER:
+      if (wp == kMotionPreviewTimer) {
+        KillTimer(hwnd, kMotionPreviewTimer);
+        if (auto* p = preview_of(hwnd); p && IsWindowVisible(hwnd)) {
+          p->frame_only = !GetUpdateRect(hwnd, nullptr, FALSE);
+          InvalidateRect(hwnd, NULL, FALSE);
+        }
+        return 0;
+      }
+      break;
+    case WM_SHOWWINDOW:
+      if (!wp) {
+        KillTimer(hwnd, kMotionPreviewTimer);
+        if (auto* p = preview_of(hwnd)) {
+          p->tree.ResetMotion();
+          p->list.ResetMotion();
+        }
+        break;
+      }
+      [[fallthrough]];
+    case WM_SETTINGCHANGE:
     case WM_SIZE:
+      if (auto* p = preview_of(hwnd))
+        p->frame_only = false;
       InvalidateRect(hwnd, NULL, FALSE);
       return 0;
     case WM_NCDESTROY:
+      KillTimer(hwnd, kMotionPreviewTimer);
       delete preview_of(hwnd);
       SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
       break;
@@ -1183,10 +1225,16 @@ void show_preview() {
     else
       caption += L"  ·  32 位应用和 GDI 显示基础样式";
   }
+  if (valid && e->motion) {
+    const auto file = nova_theme::renderer_path();
+    std::error_code ec;
+    if (file.empty() || !fs::is_regular_file(file.parent_path() / L"NovaMotionRenderer.dll", ec))
+      caption += L"  ·  未装动效组件，保留静态外观";
+  }
   SetWindowTextW(p.caption, caption.c_str());
   set_preview_theme(p.preview,
                     valid ? std::move(theme) : nova_theme::wrap(nullptr),
-                    valid && e->static_skin ? e->path : fs::path());
+                    valid && (e->static_skin || e->motion) ? e->path : fs::path());
   if (!valid)
     message(L"主题不可用，预览显示默认样式。请选择其他主题。");
 }

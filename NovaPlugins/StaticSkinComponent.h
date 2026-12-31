@@ -18,6 +18,17 @@ inline bool regular(const fs::path& path, bool directory = false) {
          bool(attr & FILE_ATTRIBUTE_DIRECTORY) == directory;
 }
 
+inline fs::path component_path(bool motion) {
+  const auto file = nova_theme::renderer_path();
+  return motion && !file.empty() ? file.parent_path() / L"NovaMotionRenderer.dll" : file;
+}
+
+inline fs::path payload_path(const fs::path& file) {
+  const auto name = file.filename() == L"NovaMotionRenderer.dll"
+      ? L"NovaMotionRenderer.payload" : L"NovaSkinRenderer.payload";
+  return file.parent_path() / L"components" / name;
+}
+
 // 补装仅使用当前安装目录中的离线副本，主题和插件市场均不能指定路径。
 inline State inspect(const fs::path& renderer) {
   if (renderer.empty())
@@ -39,7 +50,7 @@ inline State inspect(const fs::path& renderer) {
       root.filename().native().find(L"nova-") != 0 ||
       !regular(root.parent_path(), true) || !regular(root, true) ||
       !regular(root / L"components", true) ||
-      !regular(root / L"components" / L"NovaSkinRenderer.payload"))
+      !regular(payload_path(renderer)))
     return State::Unavailable;
   if (GetFileAttributesW(renderer.c_str()) != INVALID_FILE_ATTRIBUTES ||
       GetLastError() != ERROR_FILE_NOT_FOUND)
@@ -47,13 +58,13 @@ inline State inspect(const fs::path& renderer) {
   return State::Available;
 }
 
-inline bool install(HWND owner) {
+inline bool install(HWND owner, bool motion = false) {
   using Microsoft::WRL::ComPtr;
-  const auto renderer = nova_theme::renderer_path();
+  const auto renderer = component_path(motion);
   if (inspect(renderer) != State::Available)
     return false;
   const auto root = renderer.parent_path();
-  const auto payload = root / L"components" / L"NovaSkinRenderer.payload";
+  const auto payload = payload_path(renderer);
   // 由 Windows 执行同卷移动，并处理权限提示和用户取消。
   ComPtr<IFileOperation> operation;
   ComPtr<IShellItem> source, destination;

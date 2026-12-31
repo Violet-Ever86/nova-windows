@@ -240,6 +240,7 @@ struct AppWindow {
   size_t batch_done = 0;
   size_t batch_ok = 0;
   bool batch_has_skin = false;
+  bool batch_has_motion = false;
   bool batch_has_font = false;
   std::vector<std::wstring> batch_failures;
 
@@ -1306,6 +1307,18 @@ void update_details() {
             L"安装包中选装静态皮肤组件。";
       }
     }
+    if (p->usable() && p->has_motion) {
+      const auto state = skin_component::inspect(skin_component::component_path(true));
+      if (state == skin_component::State::Installed) {
+        meta += L"\n动效组件已安装，支持 x64 Direct2D 候选窗。";
+      } else if (state == skin_component::State::Available) {
+        meta += L"\n未安装动效组件，当前显示静态效果。可离线补装。";
+        ShowWindow(g->btn_skin, SW_SHOW);
+        EnableWindow(g->btn_skin, !g->busy_task);
+      } else {
+        meta += L"\n如需播放动效，请在新版 Nova 安装包中选装动效组件。";
+      }
+    }
     if (p->type == "model") {
       meta += L"\n体积：" + format_size(p->model_size_bytes);
       if (!p->model_eval.empty())
@@ -1834,6 +1847,7 @@ void start_update_all() {
   g->batch_queue = std::move(list);
   g->batch_total = g->batch_queue.size();
   g->batch_has_skin = false;
+  g->batch_has_motion = false;
   g->batch_has_font = false;
   g->batch_done = 0;
   g->batch_ok = 0;
@@ -1843,37 +1857,48 @@ void start_update_all() {
   start_market_task(next, MarketAction::BatchUpdate);
 }
 
-void offer_skin_component() {
+void offer_skin_component(bool motion = false) {
   if (g->busy_task)
     return;
-  const auto state = skin_component::inspect(nova_theme::renderer_path());
+  const auto state = skin_component::inspect(skin_component::component_path(motion));
   if (state == skin_component::State::Installed)
     return;
   g->busy_task = true;
+  const auto title = motion ? L"Nova 动效组件" : L"Nova 静态皮肤";
+  const std::wstring name = motion ? L"动效组件" : L"静态皮肤组件";
+  const std::wstring fallback = motion ? L"继续显示静态效果" : L"继续用基础样式";
   if (state == skin_component::State::Unavailable) {
-    MessageBoxW(g->hwnd,
-                L"当前安装目录无法补装静态皮肤组件，主题仍可使用基础样式。\n"
-                L"如需显示图片，请使用带该组件的 Nova 安装包并勾选安装。",
-                L"Nova 静态皮肤", MB_OK | MB_ICONINFORMATION);
-  } else if (MessageBoxW(g->hwnd,
-                         L"此主题需要静态皮肤组件才能显示图片。现在从本机 Nova "
-                         L"安装目录补装吗？\n\n"
-                         L"无需联网，Windows "
-                         L"可能会请求管理员权限。选择「否」可继续用基础样式，"
-                         L"稍后可在「已安装」的主题详情中补装。",
-                         L"Nova 静态皮肤",
-                         MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES) {
-    if (skin_component::install(g->hwnd)) {
-      nova_theme::notify_change(g->hwnd);
-      notify_server();
-    } else {
-      MessageBoxW(g->hwnd,
-                  L"未完成补装，主题仍可使用基础样式。可在主题详情中重试。",
-                  L"Nova 静态皮肤", MB_OK | MB_ICONINFORMATION);
+    const auto message = L"当前目录无法补装" + name + L"，可" + fallback +
+                         L"。\n如需启用，请使用带该组件的 Nova 安装包并勾选安装。";
+    MessageBoxW(g->hwnd, message.c_str(), title, MB_OK | MB_ICONINFORMATION);
+  } else {
+    const auto message = L"此主题可选装" + name +
+        L"。现在从本机 Nova 安装目录补装吗？\n\n无需联网，Windows 可能会请求管理员权限。选择「否」可" +
+        fallback + L"，稍后可在「已安装」的主题详情中补装。";
+    if (MessageBoxW(g->hwnd, message.c_str(), title,
+                    MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES) {
+      if (skin_component::install(g->hwnd, motion)) {
+        nova_theme::notify_change(g->hwnd);
+        notify_server();
+      } else {
+        MessageBoxW(g->hwnd, L"未完成补装。可在主题详情中重试。", title,
+                    MB_OK | MB_ICONINFORMATION);
+      }
     }
   }
   g->busy_task = false;
   update_details();
+}
+
+void offer_components(const np::Plugin& plugin) {
+  if (!plugin.usable())
+    return;
+  // The first dialog may re-enter the window procedure.
+  const bool images = plugin.has_static_skin, motion = plugin.has_motion;
+  if (images)
+    offer_skin_component();
+  if (motion)
+    offer_skin_component(true);
 }
 
 void finish_market_install(nm::InstallOutcome* raw) {
@@ -1888,6 +1913,7 @@ void finish_market_install(nm::InstallOutcome* raw) {
       ++g->batch_ok;
       g->batch_has_font |= r->plugin.type == "font";
       g->batch_has_skin |= r->plugin.usable() && r->plugin.has_static_skin;
+      g->batch_has_motion |= r->plugin.usable() && r->plugin.has_motion;
     } else {
       g->batch_failures.push_back(r->message);
     }
@@ -1917,6 +1943,8 @@ void finish_market_install(nm::InstallOutcome* raw) {
     }
     if (g->batch_has_skin)
       offer_skin_component();
+    if (g->batch_has_motion)
+      offer_skin_component(true);
     return;
   }
 
@@ -1930,8 +1958,7 @@ void finish_market_install(nm::InstallOutcome* raw) {
   refresh_installed_data(keep);
   if (r->plugin.type == "font")
     notify_server();
-  if (r->plugin.usable() && r->plugin.has_static_skin)
-    offer_skin_component();
+  offer_components(r->plugin);
 }
 
 INT_PTR CALLBACK theme_import_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
@@ -2073,8 +2100,7 @@ void finish_local_import(nova_store::ImportOutcome* raw) {
   g->plugins = nova_store::scan();
   notify_server();
   switch_mode(ViewMode::kInstalled, r->plugin.id);
-  if (r->plugin.usable() && r->plugin.has_static_skin)
-    offer_skin_component();
+  offer_components(r->plugin);
 }
 
 void choose_local_file() {
@@ -2450,7 +2476,7 @@ void draw_list_item(const DRAWITEMSTRUCT* dis) {
       subtitle = ver.empty() ? src : (ver + L" · " + src);
       if (p.type == "theme")
         subtitle =
-            (p.has_static_skin ? L"静态皮肤 · " : L"基础主题 · ") + w(p.id);
+            (p.has_motion ? L"动态皮肤 · " : p.has_static_skin ? L"静态皮肤 · " : L"基础主题 · ") + w(p.id);
       if (!p.description.empty())
         subtitle += L" · " + w(p.description);
     } else if (row.kind == ListRow::Kind::kMarket && row.index < g->registry.plugins.size()) {
@@ -3075,8 +3101,8 @@ LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
       } else if (id == IDC_BTN_SKIN) {
         const auto* p = selected_installed();
-        if (p && p->usable() && p->has_static_skin)
-          offer_skin_component();
+        if (p)
+          offer_components(*p);
       } else if (id == IDC_BTN_PREVIEW) {
         const auto* entry = selected_market();
         if (entry && entry->type == "theme")

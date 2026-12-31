@@ -1,0 +1,177 @@
+#include "Api.h"
+#include "../NovaSkinRenderer/Bitmap.h"
+#include <NovaPlugins.h>
+#include <nova_fx.h>
+
+#include <memory>
+
+#pragma comment(lib, "windowscodecs.lib")
+#pragma comment(lib, "ole32.lib")
+
+namespace nova_motion {
+namespace {
+namespace np = nova_plugins;
+namespace fs = std::filesystem;
+using Microsoft::WRL::ComPtr;
+using nova_bitmap::ReadFileBytes;
+
+D2D1_RECT_F Rect(const NovaUIRect& r) {
+  return D2D1::RectF(float(r.x), float(r.y), float(r.x + r.width),
+                     float(r.y + r.height));
+}
+
+struct Track {
+  std::unique_ptr<NovaFx, decltype(&nova_fx_free)> spec{nullptr, nova_fx_free};
+  nova_bitmap::Image image{};
+  ComPtr<ID2D1RenderTarget> target;
+  ComPtr<ID2D1Bitmap> bitmap;
+  ComPtr<ID2D1BitmapBrush> brush;
+  bool background = false;
+
+  bool Read(IWICImagingFactory* factory,
+            const fs::path& path,
+            const std::string& digest) {
+    std::string bytes;
+    if (digest.empty() || !ReadFileBytes(path, NOVA_FX_MAX_BYTES, bytes) ||
+        np::sha256(bytes) != np::lower(digest))
+      return false;
+    NovaFxInfo info{};
+    std::unique_ptr<NovaFx, decltype(&nova_fx_free)> parsed(
+        nova_fx_open(reinterpret_cast<const uint8_t*>(bytes.data()),
+                     bytes.size(), &info),
+        nova_fx_free);
+    if (!parsed)
+      return false;
+    bytes.erase(0, info.png_offset);
+    size_t budget = NOVA_FX_MAX_PIXELS;
+    if (!nova_bitmap::Decode(factory, bytes, image, NOVA_FX_MAX_EDGE, budget) ||
+        image.width != UINT(info.png_width) ||
+        image.height != UINT(info.png_height))
+      return false;
+    background = info.anchor == NOVA_FX_BACKGROUND;
+    spec = std::move(parsed);
+    return true;
+  }
+
+  bool Draw(ID2D1RenderTarget* rt, const NovaFxFrame& frame, float radius) {
+    if (rt != target.Get()) {
+      brush.Reset();
+      bitmap.Reset();
+      target.Reset();
+      const auto props = D2D1::BitmapProperties(
+          D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,
+                            D2D1_ALPHA_MODE_PREMULTIPLIED),
+          96, 96);
+      if (FAILED(rt->CreateBitmap(D2D1::SizeU(image.width, image.height),
+                                  image.pixels.data(), image.width * 4, props,
+                                  &bitmap)))
+        return false;
+      target = rt;
+    }
+    if (background && radius > 0) {
+      if (!brush && FAILED(rt->CreateBitmapBrush(bitmap.Get(), &brush)))
+        return false;
+      const auto& src = frame.src;
+      const auto& dst = frame.dst;
+      const float sx = float(dst.width / src.width),
+                  sy = float(dst.height / src.height);
+      brush->SetTransform(D2D1::Matrix3x2F(
+          sx, 0, 0, sy, float(dst.x - src.x * sx), float(dst.y - src.y * sy)));
+      rt->FillRoundedRectangle(D2D1::RoundedRect(Rect(dst), radius, radius),
+                               brush.Get());
+      return true;
+    }
+    rt->DrawBitmap(bitmap.Get(), Rect(frame.dst), 1.f,
+                   D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, Rect(frame.src));
+    return true;
+  }
+};
+
+struct Player {
+  Track motion;
+  NovaFxScene scene{};
+};
+
+void* WINAPI Open(const wchar_t* path) noexcept {
+  try {
+    if (!path)
+      return nullptr;
+    const fs::path theme(path);
+    const auto dir = theme.parent_path();
+    const auto attrs = GetFileAttributesW(dir.c_str());
+    std::string bytes, manifest;
+    if (!theme.is_absolute() || theme.filename() != L"theme.yaml" ||
+        attrs == INVALID_FILE_ATTRIBUTES ||
+        (attrs & FILE_ATTRIBUTE_REPARSE_POINT) ||
+        !ReadFileBytes(dir / L"manifest.yaml", 65536, manifest) ||
+        !np::valid_utf8(manifest) || !ReadFileBytes(theme, 65536, bytes) ||
+        !np::valid_utf8(bytes))
+      return nullptr;
+    std::vector<std::string> errors;
+    auto package = np::parse_manifest(manifest, &errors);
+    auto& hashes = package.maps["files"];
+    if (!errors.empty() || package.str("type") != "theme" ||
+        np::lower(hashes["theme.yaml"]) != np::sha256(bytes))
+      return nullptr;
+    ComPtr<IWICImagingFactory> factory;
+    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr,
+                                CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory))))
+      return nullptr;
+    auto player = std::make_unique<Player>();
+    if (player->motion.Read(factory.Get(), dir / L"motion.novafx",
+                            hashes["motion.novafx"]))
+      return player.release();
+  } catch (...) {
+    // Never throw across the host boundary.
+  }
+  return nullptr;
+}
+
+void WINAPI Close(void* handle) noexcept {
+  delete static_cast<Player*>(handle);
+}
+
+BOOL WINAPI Arrange(void* handle,
+                    const NovaUIRegions* regions,
+                    nova_skin::Insets* extra) noexcept {
+  if (!handle || !regions || !extra)
+    return FALSE;
+  *extra = {};
+  auto& player = *static_cast<Player*>(handle);
+  const auto& p = regions->panel_rect;
+  player.scene.panel = p;
+  NovaFxFrame frame{};
+  if (!nova_fx_sample(player.motion.spec.get(), &player.scene, &frame))
+    return FALSE;
+  extra->left = float((std::max)(0., p.x - frame.dst.x));
+  extra->right =
+      float((std::max)(0., frame.dst.x + frame.dst.width - p.x - p.width));
+  return TRUE;
+}
+
+BOOL WINAPI Paint(void* handle,
+                  ID2D1RenderTarget* target,
+                  const Clock* clock,
+                  UINT* next_ms) noexcept {
+  if (!handle || !target || !clock || !next_ms)
+    return FALSE;
+  auto& player = *static_cast<Player*>(handle);
+  player.scene.elapsed_ms = clock->elapsed_ms;
+  player.scene.quiet_ms = clock->quiet_ms;
+  NovaFxFrame frame{};
+  if (!nova_fx_sample(player.motion.spec.get(), &player.scene, &frame) ||
+      !player.motion.Draw(target, frame, clock->card_radius))
+    return FALSE;
+  *next_ms = frame.next_ms;
+  return TRUE;
+}
+}  // namespace
+}  // namespace nova_motion
+
+extern "C" __declspec(dllexport) const nova_motion::Api* WINAPI
+NovaMotionGetApi(UINT version) noexcept {
+  static constexpr nova_motion::Api api{nova_motion::Open, nova_motion::Close,
+                                        nova_motion::Arrange,
+                                        nova_motion::Paint};
+  return version == nova_motion::kVersion ? &api : nullptr;
+}

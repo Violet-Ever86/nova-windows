@@ -1,5 +1,6 @@
 #include "NovaRenderer.h"
 #include "../NovaSkinRenderer/Api.h"
+#include "../NovaMotionRenderer/Api.h"
 #include <NovaLoaderLock.h>
 #include <NovaTheme.h>
 #include <nova_skin.h>
@@ -9,6 +10,7 @@
 #include <cmath>
 #include <map>
 #include <mutex>
+#include <type_traits>
 
 using Microsoft::WRL::ComPtr;
 
@@ -80,9 +82,21 @@ struct SkinInstance {
   HMODULE module = nullptr;
   const nova_skin::Api* api = nullptr;
   void* handle = nullptr;
+  HMODULE motion_module = nullptr;
+  const nova_motion::Api* motion_api = nullptr;
+  void* motion = nullptr;
   SkinInstance* next = nullptr;
 
+  void DropMotion() {
+    if (motion)
+      motion_api->close(motion);
+    motion = nullptr;
+  }
+
   ~SkinInstance() {
+    DropMotion();
+    if (motion_module)
+      FreeLibrary(motion_module);
     if (handle)
       api->close(handle);
     if (module)
@@ -125,27 +139,42 @@ SkinPtr OpenSkin(const std::filesystem::path& theme) {
   return {};
 #else
   if (!theme.is_absolute() || theme.filename() != L"theme.yaml" ||
-      nova_win::IsLoaderLockHeld() ||
-      !IsRegularFile(theme.parent_path() / L"skin.yaml"))
+      nova_win::IsLoaderLockHeld())
+    return {};
+  const auto dir = theme.parent_path();
+  const bool images = IsRegularFile(dir / L"skin.yaml");
+  const bool effects = IsRegularFile(dir / L"motion.novafx");
+  if (!images && !effects)
     return {};
   // Never search the hosting application, working directory or skin package.
   const auto file = nova_theme::renderer_path();
-  if (!file.is_absolute() || !IsRegularFile(file))
+  if (!file.is_absolute())
     return {};
   SkinPtr skin(new SkinInstance);
-  skin->module = LoadLibraryExW(
-      file.c_str(), nullptr,
-      LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
-  if (!skin->module)
-    return {};
-  auto get_api = reinterpret_cast<nova_skin::GetApi>(
-      GetProcAddress(skin->module, "NovaSkinGetApi"));
-  const auto* api = get_api ? get_api(nova_skin::kVersion) : nullptr;
-  if (!api || !api->open || !api->close || !api->arrange || !api->paint)
-    return {};
-  skin->api = api;
-  skin->handle = api->open(theme.c_str());
-  if (!skin->handle)
+  auto load = [&](const auto& path, const char* name, UINT version,
+                  HMODULE& module, auto& api) -> void* {
+    if (!IsRegularFile(path))
+      return nullptr;
+    module = LoadLibraryExW(path.c_str(), nullptr,
+                            LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!module)
+      return nullptr;
+    using Get = std::remove_reference_t<decltype(api)>(WINAPI*)(UINT);
+    auto get = reinterpret_cast<Get>(GetProcAddress(module, name));
+    api = get ? get(version) : nullptr;
+    if (!api || !api->open || !api->close || !api->arrange || !api->paint)
+      return nullptr;
+    return api->open(theme.c_str());
+  };
+  if (images)
+    skin->handle = load(file, "NovaSkinGetApi", nova_skin::kVersion,
+                        skin->module, skin->api);
+  if (effects) {
+    skin->motion = load(file.parent_path() / L"NovaMotionRenderer.dll",
+                        "NovaMotionGetApi", nova_motion::kVersion,
+                        skin->motion_module, skin->motion_api);
+  }
+  if (!skin->handle && !skin->motion)
     return {};
   return skin;
 #endif
@@ -273,6 +302,8 @@ struct NovaRenderer::Impl {
   std::shared_ptr<SkinResult> pending;
   std::shared_ptr<SkinQueue> queue;
   nova_skin::Layout decoration{};
+  ULONGLONG started = 0, activity = 0;
+  UINT motion_delay = 0;
   NovaUIStyle ui{};
   std::wstring face, latin, mono;
   std::map<std::pair<int, int>, ComPtr<IDWriteTextFormat>> formats;
@@ -406,6 +437,7 @@ void NovaRenderer::ResetLayout() {
 }
 
 void NovaRenderer::ClearContent(const Style& style) {
+  ResetMotion();
   const auto& d = *impl_;
   if ((d.skin || d.pending) && d.style.theme == style.theme &&
       d.style.theme_path == style.theme_path &&
@@ -428,6 +460,24 @@ void NovaRenderer::DisableSkin() {
   impl_->pending.reset();
   impl_->skin.reset();
   impl_->decoration = {};
+  ResetMotion();
+}
+
+bool NovaRenderer::has_motion() const {
+  return has_skin() && impl_->skin->motion;
+}
+
+void NovaRenderer::MotionActivity(ULONGLONG now) {
+  impl_->activity = now;
+}
+
+void NovaRenderer::ResetMotion() {
+  impl_->motion_delay = 0;
+  impl_->started = impl_->activity = 0;
+}
+
+UINT NovaRenderer::NextMotionFrame() const {
+  return has_motion() ? impl_->motion_delay : 0;
 }
 
 bool NovaRenderer::SkinReady() const {
@@ -653,11 +703,27 @@ bool NovaRenderer::BuildContent(IDWriteFactory* dwrite,
   }
 #endif
   if (d.skin) {
-    if (d.regions &&
-        d.skin->api->arrange(
-            d.skin->handle, d.regions,
-            d.chips.empty() ? nullptr : d.chips.data(),
-            static_cast<int>(d.chips.size()), &d.decoration)) {
+    d.decoration = {};
+    const bool images = d.skin->handle && d.regions &&
+                        d.skin->api->arrange(d.skin->handle, d.regions,
+                                             d.chips.empty() ? nullptr : d.chips.data(),
+                                             static_cast<int>(d.chips.size()), &d.decoration);
+    if (d.skin->handle && !images) {
+      d.skin->api->close(d.skin->handle);
+      d.skin->handle = nullptr;
+      d.decoration = {};
+    }
+    if (d.skin->motion) {
+      nova_skin::Insets motion{};
+      if (d.regions && d.skin->motion_api->arrange(d.skin->motion, d.regions, &motion)) {
+        auto& e = d.decoration.extra;
+        e.left = (std::max)(e.left, motion.left);
+        e.right = (std::max)(e.right, motion.right);
+      } else {
+        d.skin->DropMotion();
+      }
+    }
+    if (images || d.skin->motion) {
       const auto& e = d.decoration.extra;
       FitMargins(e.left, e.top, e.right, e.bottom);
     } else {
@@ -667,8 +733,10 @@ bool NovaRenderer::BuildContent(IDWriteFactory* dwrite,
   return true;
 }
 
-bool NovaRenderer::Paint(ID2D1RenderTarget* rt, float scale, int hover) const {
-  const Impl& d = *impl_;
+bool NovaRenderer::Paint(ID2D1RenderTarget* rt, float scale, int hover,
+                         bool animate, ULONGLONG now) const {
+  Impl& d = *impl_;
+  d.motion_delay = 0;
   if (!rt || !d.view)
     return true;
   const NovaUILayoutView& v = *d.view;
@@ -704,7 +772,7 @@ bool NovaRenderer::Paint(ID2D1RenderTarget* rt, float scale, int hover) const {
     fill_color(b, ColorOf(theme, color));
   };
 
-  const bool has_skin = d.skin != nullptr;
+  const bool has_skin = d.skin && d.skin->handle;
   bool skin_ok = true;
   if (has_skin)
     skin_ok = !!d.skin->api->paint(d.skin->handle, rt, NOVA_SKIN_Z_PANEL_BG);
@@ -721,6 +789,18 @@ bool NovaRenderer::Paint(ID2D1RenderTarget* rt, float scale, int hover) const {
                         NOVA_COLOR_CARD};
       fill(card, NOVA_COLOR_CARD);
     }
+  }
+  if (d.skin && d.skin->motion) {
+    if (!d.started || d.started > now)
+      d.started = d.activity = now;
+    const nova_motion::Clock clock{
+        animate ? now - d.started : 0,
+        animate && now >= d.activity ? now - d.activity : 0,
+        float(nova_ui_style_corner_radius(&d.ui))};
+    if (!d.skin->motion_api->paint(d.skin->motion, rt, &clock, &d.motion_delay))
+      d.skin->DropMotion();
+    if (!animate)
+      d.motion_delay = 0;
   }
   if (d.regions && d.regions->has_divider) {
     const auto& r = *d.regions;
@@ -866,7 +946,7 @@ bool NovaRenderer::Paint(ID2D1RenderTarget* rt, float scale, int hover) const {
 
   rt->SetTransform(base);
   rt->SetDpi(old_dx, old_dy);
-  return !has_skin || skin_ok;
+  return !d.skin || (has_skin ? skin_ok : d.skin->motion != nullptr);
 }
 
 int NovaRenderer::HitTest(double x, double y) const {

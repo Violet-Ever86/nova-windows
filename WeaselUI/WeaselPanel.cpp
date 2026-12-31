@@ -176,7 +176,20 @@ void WeaselPanel::_UpdateSkinGap() {
   }
 }
 
+void WeaselPanel::_ScheduleMotion(UINT delay) {
+  if (m_motionTimer && m_hWnd)
+    ::KillTimer(m_hWnd, MOTION_TIMER);
+  m_motionTimer = 0;
+  if (delay && m_allowMotion && m_hWnd && m_nova_active && !m_gdi_fallback &&
+      ::IsWindowVisible(m_hWnd)) {
+    // One shot. Late frames are skipped by the clock in nova-ui.
+    m_motionTimer = ::SetTimer(m_hWnd, MOTION_TIMER, (std::max)(34u, delay), nullptr);
+  }
+}
+
 void WeaselPanel::_ClearTimers() {
+  _ScheduleMotion(0);
+  m_nova.ResetMotion();
   _EndSkinGap();
   if (!m_hWnd)
     return;
@@ -373,6 +386,8 @@ void WeaselPanel::ShowWindow(int nCmdShow) {
     return;
   }
   if (nCmdShow == SW_HIDE) {
+    _ScheduleMotion(0);
+    m_nova.ResetMotion();
     m_nova_pressed = -1;
     if (!m_status.composing && m_nova_active) {
       // A server panel hides between words. Discard the previous input
@@ -398,6 +413,12 @@ void WeaselPanel::ShowWindow(int nCmdShow) {
   }
   ::ShowWindow(m_hWnd, nCmdShow);
   if (nCmdShow != SW_HIDE) {
+    if (!m_motionTimer && m_nova_active && m_nova.has_motion()) {
+      if (m_nova.NextMotionFrame())
+        _ScheduleMotion(m_nova.NextMotionFrame());
+      else
+        ::InvalidateRect(m_hWnd, nullptr, FALSE);
+    }
     // A completed job may have been ignored while this panel was hidden.
     if (m_nova_active && m_nova.SkinReady())
       ::PostMessageW(m_hWnd, NovaRenderer::kSkinReady, 0, 0);
@@ -686,7 +707,11 @@ void WeaselPanel::_Refresh(bool skin_ready) {
   if (m_skinDeadline)
     _UpdateSkinGap();
   if (_NovaWanted()) {
+    if (!skin_ready)
+      m_nova.MotionActivity();
     _RefreshNova(skin_ready);
+    if (!m_nova.has_skin())
+      _ScheduleMotion(0);
     _UpdateSkinGap();
     // Loading artwork is not user activity. Keep the current idle deadline.
     if (!skin_ready)
@@ -694,6 +719,7 @@ void WeaselPanel::_Refresh(bool skin_ready) {
     return;
   }
   m_nova_active = false;
+  _ScheduleMotion(0);
   _ClearNovaInputMask();
   m_nova_anchored = false;
   m_nova_hover = m_nova_pressed = -1;
@@ -1350,7 +1376,8 @@ void WeaselPanel::DoPaint() {
   m_pD2D->dc->Clear(D2D1::ColorF({0.0f, 0.0f, 0.0f, 0.0f}));
   if (m_nova_active) {
     skin_ok =
-        m_nova.Paint(m_pD2D->dc.Get(), m_pD2D->m_dpiScaleLayout, m_nova_hover);
+        m_nova.Paint(m_pD2D->dc.Get(), m_pD2D->m_dpiScaleLayout, m_nova_hover,
+                     m_allowMotion != FALSE);
   } else if (!hide_candidates) {
     const bool should_draw_background =
         ((!m_ctx.empty() && !m_style.inline_preedit) ||
@@ -1433,6 +1460,7 @@ void WeaselPanel::DoPaint() {
     return;
   }
   m_paintRecoveryCount = 0;
+  _ScheduleMotion(m_nova_active ? m_nova.NextMotionFrame() : 0);
 }
 
 bool WeaselPanel::_DrawPreedit(const Text& text, bool isPreedit) {
@@ -2193,6 +2221,15 @@ LRESULT WeaselPanel::MsgHandler(HWND hwnd,
                                 WPARAM wParam,
                                 LPARAM lParam) {
   switch (uMsg) {
+    case WM_CREATE:
+    case WM_SETTINGCHANGE:
+      if (::SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &m_allowMotion, 0) &&
+          uMsg == WM_SETTINGCHANGE && m_nova.has_motion()) {
+        _ScheduleMotion(0);
+        m_nova.ResetMotion();
+        ::InvalidateRect(hwnd, nullptr, FALSE);
+      }
+      break;
     case WM_NCHITTEST:
       if (m_nova_active && m_nova.has_skin() && m_pD2D) {
         POINT pt{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
@@ -2279,7 +2316,17 @@ LRESULT WeaselPanel::MsgHandler(HWND hwnd,
       Refresh();
       return 0;
     case WM_TIMER:
-      if (wParam == AUTOREV_TIMER) {
+      if (wParam == MOTION_TIMER) {
+        // An expired WM_TIMER can survive KillTimer; never refresh layout,
+        // user idle state, the caret anchor or hit masks for an animation.
+        if (m_motionTimer) {
+          _ScheduleMotion(0);
+          if (m_nova_active && !m_gdi_fallback && m_nova.NextMotionFrame() &&
+              ::IsWindowVisible(m_hWnd))
+            ::InvalidateRect(m_hWnd, nullptr, FALSE);
+        }
+        return 0;
+      } else if (wParam == AUTOREV_TIMER) {
         ::KillTimer(m_hWnd, AUTOREV_TIMER);
         m_clickTimer = 0;
         m_bar_scale = 1.0f;

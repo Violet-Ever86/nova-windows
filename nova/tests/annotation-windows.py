@@ -128,7 +128,7 @@ with tempfile.TemporaryDirectory() as tmp:
             if path.is_file() and not path.is_symlink():
                 tar.add(path, name, recursive=False)
         for name in subprocess.check_output(["git","ls-files","-z"],cwd=win).decode().split("\0"):
-            if name and (name.startswith(("Weasel", "RimeWithWeasel/", "NovaPlugins/", "NovaSkinRenderer/",
+            if name and (name.startswith(("Weasel", "RimeWithWeasel/", "NovaPlugins/", "NovaSkinRenderer/", "NovaMotionRenderer/",
                                          "include/", "test/", "resource/", "nova/win-setup/", "lib/", "lib64/"))
                          or name in ("weasel.props.template", "weasel.sln", "render.js")
                          or name.startswith("output/") and name.endswith(".js")):

@@ -64,5 +64,7 @@ arm64x_wrapper/*.exp
 /output/nova-data/
 /nova-ui/
 /output/NovaSkinRenderer.dll
+/output/NovaMotionRenderer.dll
+/output/obj/motion/
 /output/obj/skin/
 /.verify/

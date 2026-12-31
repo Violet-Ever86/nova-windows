@@ -114,6 +114,14 @@ int wmain(int argc, wchar_t** argv) {
     const auto base = nova_theme::current(&resolved);
     Check(base && !*nova_ui_theme_problems(base.get()) && resolved.empty(),
           "base theme does not request image work");
+    std::ofstream(folder / L"motion.novafx") << "fixture";
+    tick += 1000;
+    auto animated = nova_theme::current(&resolved);
+    Check(animated != base && resolved == selected, "motion without static skin");
+    std::ofstream(work / L"NovaMotionRenderer.dll") << "fixture";
+    tick += 1000;
+    Check(nova_theme::current(&resolved) != animated && resolved == selected,
+          "motion component installed");
     std::cout << "Theme cache tests passed\n";
   } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';

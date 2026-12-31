@@ -2,6 +2,7 @@
 #include <nova_skin.h>
 #include <NovaPlugins.h>
 #include "Api.h"
+#include "Bitmap.h"
 
 #include <wincodec.h>
 #include <wrl/client.h>
@@ -16,6 +17,9 @@ namespace nova_skin {
 namespace {
 namespace np = nova_plugins;
 namespace fs = std::filesystem;
+using nova_bitmap::Decode;
+using nova_bitmap::Image;
+using nova_bitmap::ReadFileBytes;
 using Microsoft::WRL::ComPtr;
 
 class Skin {
@@ -29,15 +33,6 @@ class Skin {
   void Invalidate() { plan_.reset(); }
 
  private:
-  struct Image {
-    UINT width, height;
-    std::vector<BYTE> pixels;
-  };
-  static bool Decode(IWICImagingFactory* factory,
-                     std::string& bytes,
-                     Image& image,
-                     UINT edge,
-                     size_t& remaining);
   std::unique_ptr<NovaSkinSpec, decltype(&nova_skin_spec_free)> spec_{
       nullptr, nova_skin_spec_free};
   std::unique_ptr<NovaSkinPlanHandle, decltype(&nova_skin_plan_free)> plan_{
@@ -47,21 +42,6 @@ class Skin {
   ComPtr<ID2D1RenderTarget> target_;
   std::vector<ComPtr<ID2D1Bitmap>> bitmaps_;
 };
-
-// The plugin centre already checks the archive. Bound reads and verify the
-// actual bytes again here: installed data may have changed since import.
-bool ReadFileBytes(const fs::path& path, size_t limit, std::string& out) {
-  const DWORD attrs = GetFileAttributesW(path.c_str());
-  if (attrs == INVALID_FILE_ATTRIBUTES ||
-      (attrs & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)))
-    return false;
-  std::ifstream file(path, std::ios::binary | std::ios::ate);
-  const auto size = file.tellg();
-  if (size <= 0 || static_cast<size_t>(size) > limit)
-    return false;
-  out.resize(static_cast<size_t>(size));
-  return file.seekg(0) && file.read(out.data(), out.size());
-}
 
 bool Skin::Read(const fs::path& dir) {
   std::string bytes;
@@ -112,44 +92,6 @@ bool Skin::Read(const fs::path& dir) {
     images_.push_back(std::move(image));
   }
   return !images_.empty();
-}
-
-bool Skin::Decode(IWICImagingFactory* factory,
-                  std::string& bytes,
-                  Image& image,
-                  UINT edge,
-                  size_t& remaining) {
-  if (!np::starts_with(bytes, "\x89PNG\r\n\x1a\n"))
-    return false;
-  ComPtr<IWICStream> stream;
-  ComPtr<IWICBitmapDecoder> decoder;
-  ComPtr<IWICBitmapFrameDecode> frame;
-  ComPtr<IWICFormatConverter> converter;
-  if (FAILED(factory->CreateStream(&stream)) ||
-      FAILED(stream->InitializeFromMemory(reinterpret_cast<BYTE*>(bytes.data()),
-                                          static_cast<DWORD>(bytes.size()))) ||
-      FAILED(CoCreateInstance(CLSID_WICPngDecoder, nullptr,
-                              CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&decoder))) ||
-      FAILED(
-          decoder->Initialize(stream.Get(), WICDecodeMetadataCacheOnDemand)) ||
-      FAILED(decoder->GetFrame(0, &frame)) ||
-      FAILED(frame->GetSize(&image.width, &image.height)) || !image.width ||
-      !image.height || image.width > edge || image.height > edge)
-    return false;
-  const size_t pixels = image.width * image.height;
-  if (pixels > remaining ||
-      FAILED(factory->CreateFormatConverter(&converter)) ||
-      FAILED(converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA,
-                                   WICBitmapDitherTypeNone, nullptr, 0,
-                                   WICBitmapPaletteTypeCustom)))
-    return false;
-  image.pixels.resize(image.width * image.height * 4);
-  if (FAILED(converter->CopyPixels(nullptr, image.width * 4,
-                                   static_cast<UINT>(image.pixels.size()),
-                                   image.pixels.data())))
-    return false;
-  remaining -= pixels;
-  return true;
 }
 
 D2D1_RECT_F Rect(const NovaUIRect& r) {

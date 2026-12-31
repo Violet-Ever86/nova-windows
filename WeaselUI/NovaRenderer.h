@@ -83,10 +83,16 @@ class NovaRenderer {
   // Wake-up only. The next layout consumes this view's own result, if ready.
   static constexpr UINT kSkinReady = WM_APP + 3;
   bool SkinReady() const;
+  // Animation is repaint-only. No composition data is needed by the clock.
+  bool has_motion() const;
+  void MotionActivity(ULONGLONG now = GetTickCount64());
+  void ResetMotion();
+  UINT NextMotionFrame() const;
 
   // Paint at the render target's origin. `scale` = dpi / 96.
   // False requests a refresh with the original theme and window size.
-  bool Paint(ID2D1RenderTarget* rt, float scale, int hover) const;
+  bool Paint(ID2D1RenderTarget* rt, float scale, int hover,
+             bool animate = true, ULONGLONG now = GetTickCount64()) const;
 
   // Index into hits, or -1. x / y are logical coordinates.
   int HitTest(double x, double y) const;

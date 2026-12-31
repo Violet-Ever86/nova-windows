@@ -13,7 +13,7 @@ on:
         required: true
         default: '1.0.6'
       macos_ref:
-        description: 'Branch or tag of nova-ime/nova-macos to pull shared nova-lm / nova-ui / schema from'
+        description: 'Branch or tag of the paired nova-macos repository to pull shared nova-lm / nova-ui / schema from'
         required: false
 
 permissions:
@@ -75,7 +75,7 @@ jobs:
       - name: Checkout nova-macos (shared nova-lm / nova-ui)
         uses: actions/checkout@v4
         with:
-          repository: nova-ime/nova-macos
+          repository: ${{ github.repository_owner }}/nova-macos
           ref: ${{ inputs.macos_ref || steps.shared.outputs.sha }}
           path: nova-macos
           fetch-depth: 1
@@ -84,6 +84,8 @@ jobs:
         id: macos
         shell: bash
         run: |
+          test -s nova-macos/nova-ui/include/nova_fx.h
+          test -s nova-macos/nova-ui/src/fx.cc
           test -s nova-macos/nova-ui/include/nova_skin.h
           test -s nova-macos/nova-ui/src/skin_plan.cc
           echo "commit=$(git -C nova-macos rev-parse HEAD)" >> "$GITHUB_OUTPUT"
@@ -126,6 +128,7 @@ jobs:
             "WeaselDeployer.exe",
             "NovaPlugins.exe",
             "NovaSkinRenderer.dll",
+            "NovaMotionRenderer.dll",
             "WeaselSetup.exe",
             "rime.dll",
             "rime_deployer.exe"
@@ -212,7 +215,7 @@ jobs:
       - name: Checkout nova-macos (schema, lua, themes, built-in plugins)
         uses: actions/checkout@v4
         with:
-          repository: nova-ime/nova-macos
+          repository: ${{ github.repository_owner }}/nova-macos
           ref: ${{ needs.build-binaries.outputs.macos_sha }}
           path: nova-macos
           fetch-depth: 1

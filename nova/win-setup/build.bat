@@ -17,9 +17,9 @@ set "BOOST_ROOT=%R%\deps\boost_%BOOST_VER%"
 set "LR=%R%\src\librime"
 set "W=%R%\nova-windows"
 set "M=%R%\nova-macos"
-for %%f in ("%W%\NovaSkinRenderer\build.cmd" "%M%\nova-ui\include\nova_skin.h" "%M%\nova-ui\src\skin_plan.cc") do (
+for %%f in ("%W%\NovaSkinRenderer\build.cmd" "%W%\NovaMotionRenderer\build.cmd" "%M%\nova-ui\src\fx.cc" "%M%\nova-ui\include\nova_fx.h" "%M%\nova-ui\include\nova_skin.h" "%M%\nova-ui\src\skin_plan.cc") do (
   if not exist "%%~f" (
-    echo [build] Missing static skin source: %%~f
+    echo [build] Missing skin renderer source: %%~f
     exit /b 1
   )
 )
@@ -92,7 +92,7 @@ if exist "%R%\deps\onnxruntime\include\onnxruntime_cxx_api.h" (
   echo [build] == NovaVoice skipped ^(%R%\deps\onnxruntime not found^)
 )
 
-for %%f in (weasel.dll weaselx64.dll NovaServer.exe WeaselDeployer.exe NovaPlugins.exe NovaSkinRenderer.dll WeaselSetup.exe rime.dll ggml.dll ggml-base.dll) do (
+for %%f in (weasel.dll weaselx64.dll NovaServer.exe WeaselDeployer.exe NovaPlugins.exe NovaSkinRenderer.dll NovaMotionRenderer.dll WeaselSetup.exe rime.dll ggml.dll ggml-base.dll) do (
   if not exist "%W%\output\%%f" (echo [build] missing output\%%f & goto fail)
 )
 if not exist "%W%\output\ggml-cpu-*.dll" (echo [build] missing output\ggml-cpu-*.dll & goto fail)
@@ -165,6 +165,7 @@ set "INCLUDE=%~dp0inc;%INCLUDE%"
 cd /d "%W%"
 cscript //nologo render.js weasel.props BOOST_ROOT PLATFORM_TOOLSET VERSION_MAJOR VERSION_MINOR VERSION_PATCH PRODUCT_VERSION FILE_VERSION NOVA_APP_VERSION || exit /b 1
 call NovaSkinRenderer\build.cmd || exit /b 1
+call NovaMotionRenderer\build.cmd || exit /b 1
 rem Rebuild all UI/IPC consumers together: tar preserves timestamps across branches.
 msbuild weasel.sln /m /t:Rebuild /p:Configuration=Release /p:Platform=x64 /p:WindowsTargetPlatformVersion=%EFFECTIVE_SDKVER% /nologo /v:minimal > "%R%\build-weasel64.log" 2>&1 || (findstr /i "error" "%R%\build-weasel64.log" & exit /b 1)
 endlocal

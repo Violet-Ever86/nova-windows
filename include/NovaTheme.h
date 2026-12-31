@@ -378,10 +378,14 @@ inline ThemePtr load(const std::wstring& id) {
 // 这样换主题、改主题文件、系统换深浅色都不用重启应用。
 struct ThemeStamp {
   fs::file_time_type theme{}, manifest{}, skin{}, component{};
+  fs::file_time_type motion{}, motion_component{};
+  bool has_motion() const { return motion != fs::file_time_type{}; }
+  bool has_artwork() const { return skin != fs::file_time_type{} || has_motion(); }
   DWORD plugins_gen = 0;
   bool operator==(const ThemeStamp& other) const {
     return theme == other.theme && manifest == other.manifest &&
            skin == other.skin && component == other.component &&
+           motion == other.motion && motion_component == other.motion_component &&
            plugins_gen == other.plugins_gen;
   }
 };
@@ -402,7 +406,8 @@ inline ThemeStamp theme_stamp(const fs::path& path) {
     const auto folder = path.parent_path();
     stamp.manifest = modified(folder / L"manifest.yaml");
     stamp.skin = modified(folder / L"skin.yaml");
-    if (stamp.skin != fs::file_time_type{}) {
+    stamp.motion = modified(folder / L"motion.novafx");
+    if (stamp.has_artwork()) {
       // An in-place package update can preserve every ZIP timestamp. Use
       // the plugin store's generation without pulling in the settings UI.
       DWORD size = sizeof(stamp.plugins_gen);
@@ -410,8 +415,10 @@ inline ThemeStamp theme_stamp(const fs::path& path) {
                    RRF_RT_REG_DWORD | RRF_ZEROONFAILURE, nullptr,
                    &stamp.plugins_gen, &size);
       const auto dll = renderer_path();
-      if (!dll.empty())
+      if (!dll.empty() && stamp.skin != fs::file_time_type{})
         stamp.component = modified(dll);
+      if (!dll.empty() && stamp.has_motion())
+        stamp.motion_component = modified(dll.parent_path() / L"NovaMotionRenderer.dll");
     }
   }
   return stamp;
@@ -420,7 +427,7 @@ inline ThemeStamp theme_stamp(const fs::path& path) {
 inline std::atomic<bool> refresh_requested{false};
 
 // Only publish a path for image preparation when this revision has both a
-// valid base theme and a skin description. Plain themes never queue workers.
+// valid base theme and static or animated artwork. Plain themes never queue workers.
 inline ThemePtr current(fs::path* skin_theme_path = nullptr) {
   static std::mutex mutex;
   static ThemePtr cached;
@@ -444,7 +451,7 @@ inline ThemePtr current(fs::path* skin_theme_path = nullptr) {
     }
   }
   if (skin_theme_path)
-    *skin_theme_path = loaded && cached_stamp.skin != fs::file_time_type{}
+    *skin_theme_path = loaded && cached_stamp.has_artwork()
                            ? cached_path
                            : fs::path();
   return cached;

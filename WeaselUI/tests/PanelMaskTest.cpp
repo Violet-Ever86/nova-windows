@@ -102,6 +102,34 @@ void CheckPanel(bool server, bool upward, const fs::path& theme) {
       REQUIRE(hit(outer.left + 1, outer.top + 1) == HTTRANSPARENT);
       REQUIRE(hit(initial.left + 2, initial.top + 2) == HTCLIENT);
     }
+    if (!i && server && !upward &&
+        fs::exists(theme.parent_path() / L"motion.novafx")) {
+      REQUIRE(GetModuleHandleW(L"NovaMotionRenderer.dll"));
+      const UINT_PTR motion_timer = 20261230;
+      for (int show = 0; show < 2; ++show) {
+        const auto jobs = nova_theme::submissions.load();
+        ui.Show();
+        UpdateWindow(window);
+        const auto deadline = GetTickCount64() + nova_theme::kTimeout;
+        MSG message{};
+        for (;;) {
+          REQUIRE(GetTickCount64() < deadline);
+          if (!PeekMessageW(&message, window, 0, 0, PM_REMOVE)) {
+            Sleep(5);
+            continue;
+          }
+          DispatchMessageW(&message);
+          if (message.message == WM_TIMER && message.wParam == motion_timer)
+            break;
+        }
+        UpdateWindow(window);
+        const RECT same = Bounds(window);
+        REQUIRE(EqualRect(&expanded, &same) && nova_theme::submissions == jobs);
+        ui.Hide();
+        REQUIRE(!IsWindowVisible(window) && !KillTimer(window, motion_timer));
+      }
+      puts("Motion timer stops while hidden and restarts on show.");
+    }
     const auto populated = ctx;
     ctx.preedit.str.clear();
     ctx.cinfo.candies.clear();

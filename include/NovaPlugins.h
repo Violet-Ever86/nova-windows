@@ -2909,6 +2909,7 @@ struct Plugin {
   fs::path dir;
   bool builtin = false;
   bool overrides = false;  // 用户插件，id 和某个内置插件相同（盖住了它）
+  bool has_motion = false;
   bool uses_semicolon = false;  // 双拼插件是否占用分号键
   bool has_candidate_annotation = false;  // 钩子插件是否声明 candidate_annotation 只读注释能力
   bool has_static_skin = false;  // 主题清单列出了 skin.yaml，供插件中心提示选装
@@ -3035,6 +3036,7 @@ inline Plugin make_plugin_from_manifest(
     const auto items = m.maps.find("files");
     if (items != m.maps.end()) {
       p.has_static_skin = items->second.count("skin.yaml") != 0;
+      p.has_motion = items->second.count("motion.novafx") != 0;
       auto preview = items->second.find("preview.png");
       if (preview != items->second.end())
         p.preview_sha256 = lower(preview->second);

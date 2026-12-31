@@ -29,7 +29,7 @@ if "%NOVA_GGML_VULKAN%"=="0" if exist "%OUT%\%VK_DLL%" (
   echo [pack] stale Vulkan backend, rebuild before packaging
   goto fail
 )
-for %%f in (weasel.dll weaselx64.dll NovaServer.exe WeaselDeployer.exe NovaPlugins.exe NovaSkinRenderer.dll WeaselSetup.exe WeaselLanguageProfile.ps1 start_service.bat stop_service.bat rime.dll rime_deployer.exe ggml.dll ggml-base.dll LICENSE.txt nova.nsi) do (
+for %%f in (weasel.dll weaselx64.dll NovaServer.exe WeaselDeployer.exe NovaPlugins.exe NovaSkinRenderer.dll NovaMotionRenderer.dll WeaselSetup.exe WeaselLanguageProfile.ps1 start_service.bat stop_service.bat rime.dll rime_deployer.exe ggml.dll ggml-base.dll LICENSE.txt nova.nsi) do (
   if not exist "%OUT%\%%f" (
     echo [pack] missing %OUT%\%%f
     goto fail
@@ -76,7 +76,7 @@ if "%NOVA_SIGN%"=="0" (
 
 if "%SIGN_ENABLED%"=="1" (
   echo [pack] == sign binaries
-  for %%f in (weasel.dll weaselx64.dll rime.dll ggml.dll ggml-base.dll NovaServer.exe WeaselDeployer.exe NovaPlugins.exe NovaSkinRenderer.dll WeaselSetup.exe rime_deployer.exe) do (
+  for %%f in (weasel.dll weaselx64.dll rime.dll ggml.dll ggml-base.dll NovaServer.exe WeaselDeployer.exe NovaPlugins.exe NovaSkinRenderer.dll NovaMotionRenderer.dll WeaselSetup.exe rime_deployer.exe) do (
     call "%SIGN_BAT%" "%OUT%\%%f" || goto fail
   )
   for %%f in ("%OUT%\ggml-cpu-*.dll") do (
@@ -150,6 +150,15 @@ if "%NOVA_WIN_INSTALL_TEST%"=="1" (
     )
   ) else if not exist "%ProgramFiles%\Nova\nova-%VERSION%\components\NovaSkinRenderer.payload" (
     echo [pack] missing static skin component and offline payload
+    goto fail
+  )
+  if exist "%ProgramFiles%\Nova\nova-%VERSION%\NovaMotionRenderer.dll" (
+    if exist "%ProgramFiles%\Nova\nova-%VERSION%\components\NovaMotionRenderer.payload" (
+      echo [pack] duplicate motion component
+      goto fail
+    )
+  ) else if not exist "%ProgramFiles%\Nova\nova-%VERSION%\components\NovaMotionRenderer.payload" (
+    echo [pack] missing motion component and offline payload
     goto fail
   )
   if "%NOVA_GGML_VULKAN%"=="1" (

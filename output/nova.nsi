@@ -71,6 +71,12 @@ Var SkinCheckbox
 Var InstallSkin
 !endif
 
+!if /FileExists "NovaMotionRenderer.dll"
+!define NOVA_HAS_MOTION
+Var MotionCheckbox
+Var InstallMotion
+!endif
+
 !define MUI_WELCOMEPAGE_TITLE "安装 Nova 星语 ${NOVA_VERSION}"
 !define MUI_WELCOMEPAGE_TEXT "Nova 星语是整句输入法，用一个小型语言模型从整句上下文里挑字。$\r$\n$\r$\n安装需要约 300 MB 空间。Nova 星语和小狼毫互不影响，可以同时装。从旧版 Nova 升级时，学到的词和设置会自动带过来。"
 !insertmacro MUI_PAGE_WELCOME
@@ -111,6 +117,20 @@ Function .onInit
     ${If} $0 != ""
     ${AndIf} ${FileExists} "$0\NovaSkinRenderer.dll"
       StrCpy $InstallSkin ${BST_CHECKED}
+    ${EndIf}
+  !endif
+  !ifdef NOVA_HAS_MOTION
+    ; 新装默认不选。升级和静默安装沿用实际安装状态，含插件中心后补的组件。
+    StrCpy $InstallMotion ${BST_UNCHECKED}
+    ReadRegStr $0 HKLM "${WEASEL_KEY}" "WeaselRoot"
+    ${If} $0 == ""
+      SetRegView 64
+      ReadRegStr $0 HKLM "${WEASEL_KEY}" "WeaselRoot"
+      SetRegView 32
+    ${EndIf}
+    ${If} $0 != ""
+    ${AndIf} ${FileExists} "$0\NovaMotionRenderer.dll"
+      StrCpy $InstallMotion ${BST_CHECKED}
     ${EndIf}
   !endif
   ${IfNot} ${AtLeastWin10}
@@ -174,9 +194,14 @@ Function LayoutPage
       ${EndIf}
   ${EndSelect}
   !ifdef NOVA_HAS_STATIC_SKINS
-    ${NSD_CreateCheckbox} 10u 126u 100% 14u "安装静态皮肤组件（可选，稍后可在插件中心离线补装）"
+    ${NSD_CreateCheckbox} 10u 120u 100% 14u "安装静态皮肤组件（可选，稍后可在插件中心离线补装）"
     Pop $SkinCheckbox
     ${NSD_SetState} $SkinCheckbox $InstallSkin
+  !endif
+  !ifdef NOVA_HAS_MOTION
+    ${NSD_CreateCheckbox} 10u 136u 100% 14u "安装动效组件（可选，稍后可在插件中心离线补装）"
+    Pop $MotionCheckbox
+    ${NSD_SetState} $MotionCheckbox $InstallMotion
   !endif
   nsDialogs::Show
 FunctionEnd
@@ -184,6 +209,9 @@ FunctionEnd
 Function LayoutLeave
   !ifdef NOVA_HAS_STATIC_SKINS
     ${NSD_GetState} $SkinCheckbox $InstallSkin
+  !endif
+  !ifdef NOVA_HAS_MOTION
+    ${NSD_GetState} $MotionCheckbox $InstallMotion
   !endif
   ${If} $RadioKeep != ""
     ${NSD_GetState} $RadioKeep $0
@@ -406,6 +434,22 @@ Section "Nova"
     ${Else}
       SetOutPath "$INSTDIR\components"
       File /oname=NovaSkinRenderer.payload "NovaSkinRenderer.dll"
+      SetOutPath "$INSTDIR"
+    ${EndIf}
+  !endif
+  !insertmacro RetireFile "NovaMotionRenderer.dll"
+  !insertmacro RetireFile "components\NovaMotionRenderer.payload"
+  ${If} ${FileExists} "$INSTDIR\NovaMotionRenderer.dll"
+  ${OrIf} ${FileExists} "$INSTDIR\components\NovaMotionRenderer.payload"
+    MessageBox MB_OK|MB_ICONSTOP "旧版动效组件仍被占用，请注销后重新安装。" /SD IDOK
+    Abort
+  ${EndIf}
+  !ifdef NOVA_HAS_MOTION
+    ${If} $InstallMotion == ${BST_CHECKED}
+      File "NovaMotionRenderer.dll"
+    ${Else}
+      SetOutPath "$INSTDIR\components"
+      File /oname=NovaMotionRenderer.payload "NovaMotionRenderer.dll"
       SetOutPath "$INSTDIR"
     ${EndIf}
   !endif

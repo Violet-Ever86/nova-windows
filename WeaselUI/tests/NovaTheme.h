@@ -76,6 +76,16 @@ inline std::filesystem::path renderer_path() {
   }
   return active->path;
 }
+// Exercise live timers even on CI desktops with system animations disabled.
+// This is a process-local query stub, never a system preference write.
+inline BOOL WINAPI Parameters(UINT action, UINT param, PVOID value, UINT flags) {
+  if (action == SPI_GETCLIENTAREAANIMATION) {
+    *static_cast<BOOL*>(value) = TRUE;
+    return TRUE;
+  }
+  return SystemParametersInfoW(action, param, value, flags);
+}
 }  // namespace nova_theme
 
+#define SystemParametersInfoW nova_theme::Parameters
 #define TrySubmitThreadpoolCallback nova_theme::Submit

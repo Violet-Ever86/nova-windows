@@ -39,7 +39,7 @@ WUSER="${NOVA_WIN_USER:-oliver}"
 MACOS="${NOVA_MACOS_DIR:-../nova-macos}"
 
 if [ -z "${NOVA_SKIP_BUILD:-}" ]; then
-  for f in NovaSkinRenderer/build.cmd "$MACOS/nova-ui/include/nova_skin.h" "$MACOS/nova-ui/src/skin_plan.cc"; do
+  for f in NovaSkinRenderer/build.cmd NovaMotionRenderer/build.cmd "$MACOS/nova-ui/include/nova_fx.h" "$MACOS/nova-ui/src/fx.cc" "$MACOS/nova-ui/include/nova_skin.h" "$MACOS/nova-ui/src/skin_plan.cc"; do
     [ -s "$f" ] || { echo "缺少静态皮肤构建文件：$f，请检查共享源码版本"; exit 1; }
   done
 fi
@@ -121,7 +121,7 @@ if [ -z "${NOVA_SKIP_BUILD:-}" ]; then
 
   echo "== 同步 rime_deployer.exe 到 Windows output 并备份关键产物到本地"
   wssh 'if exist C:\nova\src\librime\dist\bin\rime_deployer.exe copy /y C:\nova\src\librime\dist\bin\rime_deployer.exe C:\nova\nova-windows\output\ >nul' >/dev/null
-  for f in weasel.dll weaselx64.dll NovaServer.exe WeaselDeployer.exe NovaPlugins.exe NovaSkinRenderer.dll WeaselSetup.exe WeaselLanguageProfile.ps1 \
+  for f in weasel.dll weaselx64.dll NovaServer.exe WeaselDeployer.exe NovaPlugins.exe NovaSkinRenderer.dll NovaMotionRenderer.dll WeaselSetup.exe WeaselLanguageProfile.ps1 \
            start_service.bat stop_service.bat; do
     wget_ "C:/nova/nova-windows/output/$f" output/
     [ -f "output/$f" ] || { echo "没取到 $f"; exit 1; }

@@ -39,6 +39,7 @@ class WeaselPanel {
   static const int AUTOHIDE_TIMER = 20241107;
   static const int IDLE_TIMER = 20241210;
   static const int SKIN_GAP_TIMER = 20261216;
+  static const int MOTION_TIMER = 20261230;
 
   HWND hwnd() const;
 
@@ -100,6 +101,7 @@ class WeaselPanel {
   // helper to clear any active timers
   void _ClearTimers();
   void _UpdateIdleTimer();
+  void _ScheduleMotion(UINT delay);
   void _UpdateSkinGap();
   void _EndSkinGap();
 
@@ -169,6 +171,8 @@ class WeaselPanel {
   UINT_PTR m_clickTimer = 0;
   UINT_PTR m_autoHideTimer = 0;
   UINT_PTR m_idleTimer = 0;
+  UINT_PTR m_motionTimer = 0;
+  BOOL m_allowMotion = TRUE;
   ULONGLONG m_skinDeadline = 0;
   int m_lastWindowWidth = -1;
   int m_lastWindowHeight = -1;
