@@ -40,4 +40,26 @@ struct Api {
 
 using GetApi = const Api*(WINAPI*)(UINT version);
 
+// Optional, render-thread-only device cache. v5 clients continue to bind on paint.
+inline constexpr UINT kDeviceVersion = 1;
+struct DeviceApi {
+  BOOL(WINAPI* prepare)(void*, ID2D1RenderTarget*);
+  void(WINAPI* trim)(void*);
+};
+using GetDeviceApi = const DeviceApi*(WINAPI*)(UINT);
+
 }  // namespace nova_skin
+
+// Optional per-open sharing of verified, immutable PBGRA pixels. Lookup
+// borrows the block from this handle for the duration of motion.open only.
+namespace nova_assets {
+inline constexpr UINT kVersion = 1;
+struct Block;
+struct SkinApi {
+  Block*(WINAPI* lookup)(void* skin, const char* png_sha256);
+  // A negative answer avoids hashing large embedded atlases a second time.
+  // Dimensions alone can never approve a reuse.
+  BOOL(WINAPI* has_size)(void* skin, UINT width, UINT height);
+};
+using GetSkinApi = const SkinApi*(WINAPI*)(UINT);
+}  // namespace nova_assets

@@ -28,10 +28,12 @@ struct Track {
   ComPtr<ID2D1Bitmap> bitmap;
   ComPtr<ID2D1BitmapBrush> brush;
   bool background = false;
+  unsigned lifetimes = 0;
 
   bool Read(IWICImagingFactory* factory,
             const fs::path& path,
             const std::string& digest,
+            nova_assets::Source source,
             bool focus = false) {
     std::string bytes;
     if (digest.empty() || !ReadFileBytes(path, NOVA_FX_MAX_BYTES, bytes) ||
@@ -42,11 +44,18 @@ struct Track {
         nova_fx_open(reinterpret_cast<const uint8_t*>(bytes.data()),
                      bytes.size(), &info),
         nova_fx_free);
-    if (!parsed || (info.anchor >= NOVA_FX_STAMP) != focus)
+    if (!parsed)
+      return false;
+    lifetimes = RegisterAtlas(info.anchor, std::string_view(bytes.data(), info.png_offset));
+    if (!lifetimes || (info.anchor >= NOVA_FX_STAMP) != focus)
       return false;
     bytes.erase(0, info.png_offset);
     size_t budget = NOVA_FX_MAX_PIXELS;
-    if (!nova_bitmap::Decode(factory, bytes, image, NOVA_FX_MAX_EDGE, budget) ||
+    // The manifest authenticates the whole .novafx. Match only the embedded
+    // PNG against the verified static content.
+    auto* shared = source.HasSize(info.png_width, info.png_height)
+                       ? source.Find(np::sha256(bytes).c_str()) : nullptr;
+    if (!nova_bitmap::Decode(factory, bytes, image, NOVA_FX_MAX_EDGE, budget, shared) ||
         image.width != UINT(info.png_width) ||
         image.height != UINT(info.png_height))
       return false;
@@ -55,22 +64,30 @@ struct Track {
     return true;
   }
 
-  bool Draw(ID2D1RenderTarget* rt, const NovaFxFrame& frame, float radius,
-            const NovaUIRect* panel = nullptr) {
+  void Trim() {
+    brush.Reset();
+    bitmap.Reset();
+    target.Reset();
+  }
+  bool Prepare(ID2D1RenderTarget* rt) {
+    if (!spec) return true;
     if (rt != target.Get()) {
-      brush.Reset();
-      bitmap.Reset();
-      target.Reset();
+      Trim();
       const auto props = D2D1::BitmapProperties(
           D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,
                             D2D1_ALPHA_MODE_PREMULTIPLIED),
           96, 96);
       if (FAILED(rt->CreateBitmap(D2D1::SizeU(image.width, image.height),
-                                  image.pixels.data(), image.width * 4, props,
+                                  image.data(), image.width * 4, props,
                                   &bitmap)))
         return false;
       target = rt;
     }
+    return true;
+  }
+  bool Draw(ID2D1RenderTarget* rt, const NovaFxFrame& frame, float radius,
+            const NovaUIRect* panel = nullptr) {
+    if (!Prepare(rt)) return false;
     if (background && radius > 0 && panel) {
       if (!brush && FAILED(rt->CreateBitmapBrush(bitmap.Get(), &brush)))
         return false;
@@ -101,9 +118,12 @@ struct Player {
   NovaUIRect motion_area{}, current{};
   bool upward = false;
   NovaFxFocus state{};
+  bool managed = false, suspended = false, first_frame = false;
+  ULONGLONG session_start = 0;
 };
 
-void* WINAPI Open(const wchar_t* path) noexcept {
+void* WINAPI OpenShared(const wchar_t* path, void* skin,
+                        const nova_assets::SkinApi* assets) noexcept {
   try {
     if (!path)
       return nullptr;
@@ -129,11 +149,12 @@ void* WINAPI Open(const wchar_t* path) noexcept {
                                 CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory))))
       return nullptr;
     auto player = std::make_unique<Player>();
+    const nova_assets::Source source{skin, assets};
     player->motion.Read(factory.Get(), dir / L"motion.novafx",
-                        hashes["motion.novafx"]);
+                        hashes["motion.novafx"], source);
     player->focus.Read(factory.Get(), dir / L"focus.novafx",
-                       hashes["focus.novafx"], true);
-    player->stage = stage::Scene::Open(factory.Get(), dir, hashes);
+                       hashes["focus.novafx"], source, true);
+    player->stage = stage::Scene::Open(factory.Get(), dir, hashes, source);
     if (player->motion.spec || player->focus.spec || player->stage)
       return player.release();
   } catch (...) {
@@ -142,8 +163,53 @@ void* WINAPI Open(const wchar_t* path) noexcept {
   return nullptr;
 }
 
+void* WINAPI Open(const wchar_t* path) noexcept {
+  return OpenShared(path, nullptr, nullptr);
+}
+
 void WINAPI Close(void* handle) noexcept {
   delete static_cast<Player*>(handle);
+}
+
+void WINAPI Suspend(void* handle, ULONGLONG) noexcept {
+  auto* player = static_cast<Player*>(handle);
+  if (!player || player->suspended) return;
+  player->suspended = true;
+  player->state = {};
+  player->current = player->motion_area = {};
+  player->scene = {};
+  player->session_start = 0;
+  if (player->stage) player->stage->Suspend();
+}
+void WINAPI Resume(void* handle, ULONGLONG now) noexcept {
+  auto* player = static_cast<Player*>(handle);
+  if (!player) return;
+  if (!player->managed || player->suspended) player->first_frame = true;
+  player->managed = true;
+  player->suspended = false;
+  if (player->stage) player->stage->Resume(now);
+}
+void WINAPI Trim(void* handle) noexcept {
+  auto* player = static_cast<Player*>(handle);
+  if (!player) return;
+  player->motion.Trim();
+  player->focus.Trim();
+  if (player->stage) player->stage->Trim();
+}
+BOOL WINAPI PrepareDevice(void* handle, ID2D1RenderTarget* target) noexcept {
+  auto* p = static_cast<Player*>(handle);
+  return p && target && p->motion.Prepare(target) && p->focus.Prepare(target) &&
+         (!p->stage || p->stage->Prepare(target));
+}
+BOOL WINAPI Save(void* handle, Checkpoint* out) noexcept {
+  auto* p = static_cast<Player*>(handle);
+  return p && p->suspended && p->stage && out && p->stage->Save(*out);
+}
+BOOL WINAPI Restore(void* handle, const Checkpoint* in) noexcept {
+  auto* p = static_cast<Player*>(handle);
+  if (!p || !p->stage || !in || !p->stage->Restore(*in)) return FALSE;
+  Suspend(handle, 0);
+  return TRUE;
 }
 
 BOOL WINAPI Arrange(void* handle,
@@ -206,21 +272,31 @@ BOOL WINAPI Paint(void* handle,
   if (!handle || !target || !clock || !next_ms)
     return FALSE;
   auto& player = *static_cast<Player*>(handle);
-  player.scene.elapsed_ms = clock->elapsed_ms;
-  player.scene.quiet_ms = clock->quiet_ms;
   *next_ms = 0;
+  // Reduced-motion hosts can still request the resting atlas pose after a
+  // hidden interval. Never advance a suspended player's clock or schedule it.
+  if (player.suspended && (clock->elapsed_ms || clock->quiet_ms)) return TRUE;
+  if (!player.suspended && (player.first_frame || player.session_start > clock->elapsed_ms)) {
+    player.session_start = clock->elapsed_ms;
+    player.first_frame = false;
+  }
+  // Focus travel and finite tracks restart each session. Looping tracks
+  // sample the host's accumulated visible time, including prior sessions.
+  player.scene.elapsed_ms = player.suspended ? 0 : clock->elapsed_ms - player.session_start;
+  player.scene.quiet_ms = clock->quiet_ms;
   if (!player.motion.spec || player.motion_area.width <= 0 ||
       player.motion_area.height <= 0)
     return TRUE;
   // Only the background is cropped. Focus travel still uses the full panel.
   auto scene = player.scene;
+  if (player.motion.lifetimes & Environment) scene.elapsed_ms = clock->elapsed_ms;
   scene.panel = player.motion_area;
   NovaFxFrame frame{};
   if (!nova_fx_sample_layout(player.motion.spec.get(), &scene,
                              player.upward, &frame) ||
       !player.motion.Draw(target, frame, clock->card_radius, &scene.panel))
     return FALSE;
-  *next_ms = frame.next_ms;
+  if (!player.suspended) *next_ms = frame.next_ms;
   return TRUE;
 }
 
@@ -246,6 +322,7 @@ BOOL WINAPI PaintStage(void* handle, ID2D1RenderTarget* target,
   if (!handle || !target || !frame || !input || !delay)
     return FALSE;
   *delay = 0;
+  if (static_cast<Player*>(handle)->suspended) return TRUE;
   auto& scene = static_cast<Player*>(handle)->stage;
   try {
     return scene && scene->Paint(target, *frame, *input, now, *delay);
@@ -260,6 +337,7 @@ BOOL WINAPI PaintTyping(void* handle, ID2D1RenderTarget* target,
   if (!handle || !target || !frame || !input || !delay)
     return FALSE;
   *delay = 0;
+  if (static_cast<Player*>(handle)->suspended) return TRUE;
   auto& scene = static_cast<Player*>(handle)->stage;
   try {
     return !scene || scene->PaintTyping(target, *frame, chip, *input, now, *delay);
@@ -277,16 +355,18 @@ BOOL WINAPI PaintFocus(void* handle,
     return FALSE;
   *next_ms = 0;
   auto& player = *static_cast<Player*>(handle);
+  if (player.suspended && !reduced) return TRUE;
   NovaFxFrame frame{};
   if (nova_fx_target(player.focus.spec.get()) == NOVA_FX_TARGET_CURRENT)
     focus = player.current.width > 0 ? &player.current : nullptr;
+  NovaFxFocus resting{};
   if (!player.focus.spec ||
-      !nova_fx_focus_sample(player.focus.spec.get(), &player.state,
+      !nova_fx_focus_sample(player.focus.spec.get(), reduced ? &resting : &player.state,
                             &player.scene, focus, reduced, &frame))
     return TRUE;
   if (!player.focus.Draw(target, frame, 0))
     return FALSE;
-  *next_ms = frame.next_ms;
+  if (!reduced) *next_ms = frame.next_ms;
   return TRUE;
 }
 }  // namespace
@@ -324,4 +404,23 @@ extern "C" __declspec(dllexport) const nova_motion::TypingApi* WINAPI
 NovaMotionGetTypingApi(UINT version) noexcept {
   static constexpr nova_motion::TypingApi api{nova_motion::PaintTyping};
   return version == nova_motion::kTypingVersion ? &api : nullptr;
+}
+
+extern "C" __declspec(dllexport) const nova_motion::LifecycleApi* WINAPI
+NovaMotionGetLifecycleApi(UINT version) noexcept {
+  static constexpr nova_motion::LifecycleApi api{
+      nova_motion::Suspend, nova_motion::Resume, nova_motion::Trim, nova_motion::PrepareDevice};
+  return version == nova_motion::kLifecycleVersion ? &api : nullptr;
+}
+
+extern "C" __declspec(dllexport) const nova_motion::CheckpointApi* WINAPI
+NovaMotionGetCheckpointApi(UINT version) noexcept {
+  static constexpr nova_motion::CheckpointApi api{nova_motion::Save, nova_motion::Restore};
+  return version == nova_motion::kCheckpointVersion ? &api : nullptr;
+}
+
+extern "C" __declspec(dllexport) const nova_assets::MotionApi* WINAPI
+NovaMotionGetAssetsApi(UINT version) noexcept {
+  static constexpr nova_assets::MotionApi api{nova_motion::OpenShared};
+  return version == nova_assets::kVersion ? &api : nullptr;
 }

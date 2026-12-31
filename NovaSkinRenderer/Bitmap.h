@@ -5,16 +5,38 @@
 #include <wrl/client.h>
 #include <filesystem>
 #include <fstream>
+#include <memory>
+#include <new>
 #include <string>
 #include <vector>
+
+namespace nova_assets {
+// ABI v1. Both modules are built /MT. Keep the allocation on the process
+// heap so either DLL can drop the last reference after the other unloads.
+// Packed PBGRA bytes immediately follow this header.
+struct Block {
+  LONG refs;
+  UINT width, height, bytes;
+};
+static_assert(sizeof(Block) == 16);
+struct Release {
+  void operator()(Block* block) const noexcept {
+    if (InterlockedDecrement(&block->refs) == 0)
+      HeapFree(GetProcessHeap(), 0, block);
+  }
+};
+}  // namespace nova_assets
 
 namespace nova_bitmap {
 namespace fs = std::filesystem;
 using Microsoft::WRL::ComPtr;
 
 struct Image {
-  UINT width, height;
-  std::vector<BYTE> pixels;
+  UINT width = 0, height = 0;
+  std::unique_ptr<nova_assets::Block, nova_assets::Release> pixels;
+  const BYTE* data() const {
+    return reinterpret_cast<const BYTE*>(pixels.get() + 1);
+  }
 };
 // The plugin centre already checks the archive. Bound reads and verify the
 // actual bytes again here: installed data may have changed since import.
@@ -37,9 +59,25 @@ inline bool Decode(IWICImagingFactory* factory,
                    std::string& bytes,
                    Image& image,
                    UINT edge,
-                   size_t& remaining) {
+                   size_t& remaining,
+                   nova_assets::Block* shared = nullptr) {
   if (bytes.compare(0, 8, "\x89PNG\r\n\x1a\n") != 0)
     return false;
+  // A hit skips only WIC. The caller still verifies the file contents and
+  // the same dimensions and total pixel budget apply to both load paths.
+  if (shared) {
+    const size_t pixels = size_t(shared->width) * shared->height;
+    if (!shared->width || !shared->height || shared->width > edge ||
+        shared->height > edge || pixels > remaining ||
+        pixels > UINT_MAX / 4 || shared->bytes != pixels * 4)
+      return false;
+    InterlockedIncrement(&shared->refs);
+    image.pixels.reset(shared);
+    image.width = shared->width;
+    image.height = shared->height;
+    remaining -= pixels;
+    return true;
+  }
   ComPtr<IWICStream> stream;
   ComPtr<IWICBitmapDecoder> decoder;
   ComPtr<IWICBitmapFrameDecode> frame;
@@ -55,17 +93,21 @@ inline bool Decode(IWICImagingFactory* factory,
       FAILED(frame->GetSize(&image.width, &image.height)) || !image.width ||
       !image.height || image.width > edge || image.height > edge)
     return false;
-  const size_t pixels = image.width * image.height;
-  if (pixels > remaining ||
+  const size_t pixels = size_t(image.width) * image.height;
+  if (pixels > remaining || pixels > (UINT_MAX - sizeof(nova_assets::Block)) / 4 ||
       FAILED(factory->CreateFormatConverter(&converter)) ||
       FAILED(converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA,
                                    WICBitmapDitherTypeNone, nullptr, 0,
                                    WICBitmapPaletteTypeCustom)))
     return false;
-  image.pixels.resize(image.width * image.height * 4);
+  const UINT length = static_cast<UINT>(pixels * 4);
+  void* storage = HeapAlloc(GetProcessHeap(), 0, sizeof(nova_assets::Block) + length);
+  if (!storage)
+    return false;
+  image.pixels.reset(new (storage) nova_assets::Block{
+      1, image.width, image.height, length});
   if (FAILED(converter->CopyPixels(nullptr, image.width * 4,
-                                   static_cast<UINT>(image.pixels.size()),
-                                   image.pixels.data())))
+                                   length, reinterpret_cast<BYTE*>(image.pixels.get() + 1))))
     return false;
   remaining -= pixels;
   return true;

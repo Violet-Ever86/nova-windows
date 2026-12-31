@@ -2,6 +2,8 @@
 // v2-pre. Data-only scene playback for the optional motion component.
 // Positions are logical pixels relative to the top inset of the static frame.
 #include "Api.h"
+#include "SharedAssets.h"
+#include "Lifecycle.h"
 #include "NoteGlyph.h"
 #include "../NovaSkinRenderer/Bitmap.h"
 #include <NovaPlugins.h>
@@ -10,7 +12,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
 #include <memory>
+#include <type_traits>
 #include <vector>
 
 namespace nova_motion::stage {
@@ -33,30 +37,59 @@ inline float Age(Tick now, Tick t) {
   return now >= t ? float(now - t) * .001f : 0.f;
 }
 
+using Registry = std::array<Registration, nova_stage::kMaxOps>;
+
+// Only displayed state crosses a pause. A particle's birth time is in
+// visible milliseconds, unrelated to an input timestamp or session number.
+struct EnvironmentState {
+  static constexpr unsigned capacity = 256;
+  // A private layout marker allows a future renderer to reject older state.
+  unsigned version = 1;
+  unsigned cursor = 0;
+  Tick elapsed = 0;
+  unsigned seed = 0;
+  unsigned reserved = 0;
+  std::array<unsigned, capacity> seeds{};
+  std::array<Tick, capacity> births{};
+  std::array<float, nova_stage::kMaxOps> light{};
+
+  void Emit(unsigned budget, unsigned delta, Tick age) {
+    // Snapshots can be coalesced. Date births to the visible input time so
+    // a delayed repaint cannot replay an already expired group.
+    if (age >= 8000) return;
+    const Tick birth = elapsed - (std::min)(elapsed, age);
+    for (unsigned j = 0; j < (std::min)(delta, budget); ++j) {
+      const unsigned oldest = (cursor + capacity - budget) % capacity;
+      if (seeds[oldest] && (birth < births[oldest] || birth - births[oldest] < 1000))
+        break;
+      // Fixed storage covers the maximum 32 per second for 8 visible seconds.
+      births[cursor] = birth;
+      seeds[cursor] = (seed + 673u * (cursor + 1) + unsigned(birth)) | 1u;
+      cursor = (cursor + 1) % capacity;
+    }
+  }
+};
+
 // Once-only thresholds and bounded, sliding-window emission. Absolute input
 // sequences survive skipped frames, coalesced layout snapshots and repeats.
 struct Timeline {
-  struct Spawn {
-    Tick at;
-    unsigned id;
-  };
   Tick session = 0, last = 0;
-  unsigned count = 0, issued = 0;
-  std::array<Spawn, 256> spawns{};
+  unsigned count = 0;
   // Recent key times keep overlapping gathers independent. Older notes
   // are already settled. Coalesced snapshots share one arrival time.
   std::array<Tick, 16> key_times{};
   std::array<Tick, nova_stage::kMaxOps> marks{};
   std::array<NotePlan, nova_stage::kMaxOps> plans{};
   unsigned Seed() const { return unsigned(session ^ (session >> 32)); }
-  void Update(const nova_stage::Spec& spec, const Input& input, float width) {
+  void Update(const nova_stage::Spec& spec, const Registry& registry,
+              const Input& input, Tick now, float width, EnvironmentState& environment) {
     if (session != input.session) {
       *this = {};
       session = input.session;
       for (size_t i = 0; i < spec.ops.size(); ++i) {
         const auto& op = spec.ops[i];
         const auto& a = op.args;
-        if (op.name == "wave" && a.size() == 8) {
+        if (registry[i].effect == Effect::Wave && registry[i].Uses(Session)) {
           const unsigned seed = Seed() * 541u + unsigned(input.first_ms) * 31u + unsigned(i);
           plans[i].Build(a[5], width - a[0] - a[1], float(a[6]), seed);
         }
@@ -68,22 +101,14 @@ struct Timeline {
     for (unsigned j = 0; j < key_times.size() && j < input.sequence - count; ++j)
       key_times[(input.sequence - j) % key_times.size()] = last;
     for (size_t i = 0; i < spec.ops.size(); i++) {
+      if (!registry[i].Uses(Session)) continue;
       const auto& op = spec.ops[i];
       const auto& a = op.args;
-      if (op.name == "gather" && count < unsigned(a[6]) &&
+      if (registry[i].effect == Effect::Gather && count < unsigned(a[6]) &&
           input.sequence >= unsigned(a[6]))
         marks[i] = last;
-      if (op.name != "emit" || !a[4])
-        continue;
-      const unsigned budget = unsigned(a[5] - a[3]);
-      for (unsigned j = 0; j < (std::min)(input.sequence - count, budget);
-           j++) {
-        if (issued >= budget &&
-            last - spawns[(issued - budget) % spawns.size()].at < 1000)
-          break;
-        spawns[issued % spawns.size()] = {last, count + j + 1};
-        ++issued;
-      }
+      if (registry[i].effect == Effect::Emit)
+        environment.Emit(unsigned(a[5] - a[3]), input.sequence - count, now >= last ? now - last : 0);
     }
     count = input.sequence;
   }
@@ -184,6 +209,11 @@ struct WakeTrack {
 class Scene {
   static constexpr unsigned N = NOVA_SKIN_MAX_DECORATIONS;
   nova_stage::Spec spec;
+  Registry registry{};
+  EnvironmentState environment{};
+  std::array<float, nova_stage::kMaxOps> fading{};
+  Tick resumed_at = 0, offset = 0;
+  bool managed = false, playing = false;
   Timeline time;
   const Params* wake = nullptr;
   WakeTrack trail;
@@ -209,7 +239,7 @@ class Scene {
     for (unsigned j = 0; j < total * 24 && points.size() < total; j++) {
       float u = Rand(j * 2 + 731), v = Rand(j * 2 + 732);
       unsigned x = unsigned(im.width * u), y = unsigned(im.height * v);
-      const auto* p = im.pixels.data() + 4 * (y * im.width + x);
+      const auto* p = im.data() + 4 * (y * im.width + x);
       if (p[3] < 96)
         continue;
       UINT tint = 0;
@@ -221,13 +251,16 @@ class Scene {
   using Hashes = std::map<std::string, std::string>;
   bool Read(IWICImagingFactory* factory,
             const std::filesystem::path& dir,
-            const Hashes& hashes) {
-    std::string data;
+            const Hashes& hashes,
+            nova_assets::Source source) {
+    std::string data, digest;
     auto read = [&](const std::string& file, size_t limit) {
       auto it = hashes.find(file);
-      return it != hashes.end() &&
-             nova_bitmap::ReadFileBytes(dir / file, limit, data) &&
-             np::lower(it->second) == np::sha256(data);
+      if (it == hashes.end() ||
+          !nova_bitmap::ReadFileBytes(dir / file, limit, data))
+        return false;
+      digest = np::sha256(data);
+      return digest.size() == 64 && np::lower(it->second) == digest;
     };
     if (!read("stage.novafx", nova_stage::kMaxBytes) ||
         !nova_stage::Parse(data, spec) ||
@@ -243,7 +276,10 @@ class Scene {
     size_t remaining = NOVA_SKIN_MAX_TOTAL_PIXELS, bytes = 8 * 1024 * 1024;
     for (size_t index = 0; index < spec.ops.size(); ++index) {
       auto& op = spec.ops[index];
-      if (op.name == "wake")
+      registry[index] = RegisterStage(op);
+      if (registry[index].effect == Effect::Unknown)
+        return false;
+      if (registry[index].effect == Effect::Wake)
         wake = &op.args;
       if (RowMeter(op))
         has_row_meter = true;
@@ -255,7 +291,7 @@ class Scene {
         const auto file = nova_stage::LayerName(id);
         if (!references.count(file) || !read(file, bytes) ||
             !nova_bitmap::Decode(factory, data, im, NOVA_SKIN_MAX_EDGE,
-                                 remaining))
+                                 remaining, source.Find(digest.c_str())))
           return false;
         bytes -= data.size();
       }
@@ -277,7 +313,7 @@ class Scene {
       if (!im.width)
         continue;
       if (FAILED(rt->CreateBitmap(D2D1::SizeU(im.width, im.height),
-                                  im.pixels.data(), im.width * 4, props,
+                                  im.data(), im.width * 4, props,
                                   &fresh[i])))
         return false;
     }
@@ -497,13 +533,10 @@ class Scene {
       p.sparkle(x, y + r, 2, 0xfff3cd, (1 - age / .73f));
   }
 
-  void Emit(PaintTools p,
-            const Params& a,
-            float w,
-            Tick elapsed,
-            Tick now) const {
+  bool Emit(PaintTools p, const Params& a, float w) {
+    const auto elapsed = environment.elapsed;
     const int rate = a[3];
-    const unsigned seed = unsigned(time.session) * 277u;
+    const unsigned seed = environment.seed;
     if (rate > 0) {
       // Include the preceding eight seconds on first paint so a continuous
       // emitter can start populated without a visible startup burst.
@@ -515,9 +548,19 @@ class Scene {
                  false);
       }
     }
-    for (auto& key : time.spawns)
-      if (key.id && key.at <= now && now - key.at < 8000)
-        Particle(p, a, w, 673u * key.id + seed, Age(now, key.at), true);
+    bool active = rate > 0;
+    for (unsigned i = 0; i < EnvironmentState::capacity; ++i) {
+      const auto birth = environment.births[i];
+      if (!environment.seeds[i]) continue;
+      if (elapsed >= birth && elapsed - birth < 8000) {
+        Particle(p, a, w, environment.seeds[i], Age(elapsed, birth), true);
+        active = true;
+      } else {
+        environment.seeds[i] = 0;
+        environment.births[i] = 0;
+      }
+    }
+    return active;
   }
 
   static bool RowMeter(const nova_stage::Op& op) {
@@ -583,20 +626,23 @@ class Scene {
   // Add smooth, finite contributions from recent keys. This is a function
   // of input times, not the number of paints. Multiple keys may share a
   // snapshot; the cap also bounds bursts after skipped frames.
-  float HaloLight(const Params& a, Tick now) const {
+  float HaloLight(const Params& a, Tick now, size_t index) {
     const float release = a[3] * .001f;
     const float attack = (std::min)(.145f, release * .35f);
-    float light = 0;
+    // Resume at the last painted intensity, then decay without retaining
+    // previous keys or charging the next input sequence for them.
+    float light = fading[index] * (1 - Ease(Age(environment.elapsed, offset) / release));
     for (unsigned j = 0; j < time.count && j < time.key_times.size(); ++j) {
       const float age = Age(now, time.key_times[(time.count - j) % time.key_times.size()]);
       if (age >= release) break;
       light += .23f * Ease(age / attack) * (1 - Ease((age - attack) / (release - attack)));
       if (light >= 1) break;
     }
-    return (a[4] + (a[5] - a[4]) * Clamp(light)) * .01f;
+    environment.light[index] = Clamp(light);
+    return (a[4] + (a[5] - a[4]) * environment.light[index]) * .01f;
   }
 
-  void Halo(PaintTools p, const Params& a, float sec, Tick now) {
+  void Halo(PaintTools p, const Params& a, float sec, Tick now, size_t index) {
     // Normalize the radius to 50 texels. Precompute polar coordinates once
     // for the process so a moving contour only needs 128 angular samples.
     constexpr unsigned side = 176, samples = 128;
@@ -656,7 +702,7 @@ class Scene {
     const float dx = scale * 58 * cosf(angle), dy = scale * 58 * sinf(angle);
     gradient->SetStartPoint(Point2F(x - dx, y - dy));
     gradient->SetEndPoint(Point2F(x + dx, y + dy));
-    gradient->SetOpacity(HaloLight(a, now));
+    gradient->SetOpacity(HaloLight(a, now, index));
     const float half = side * .5f * scale;
     const auto bounds = RectF(x - half, y - half, x + half, y + half);
     // FillOpacityMask requires aliased geometry. Restore the render state
@@ -766,19 +812,71 @@ class Scene {
  public:
   static std::unique_ptr<Scene> Open(IWICImagingFactory* factory,
                                      const std::filesystem::path& dir,
-                                     const Hashes& hashes) noexcept {
+                                     const Hashes& hashes,
+                                     nova_assets::Source source = {}) noexcept {
     try {
       if (!hashes.count("stage.novafx"))
         return {};
       auto s = std::make_unique<Scene>();
-      if (s->Read(factory, dir, hashes))
+      if (s->Read(factory, dir, hashes, source))
         return s;
     } catch (...) {
     }
     return {};
   }
   UINT Height() const { return UINT(spec.height); }
-  void Reset() { time = {}; trail = {}; }
+  void Reset() {
+    time = {};
+    trail = {};
+    if (!managed) environment = {};
+  }
+  void Suspend() {
+    // Keep the time actually painted, even if the final timer was delayed.
+    managed = true;
+    playing = false;
+    gap_top = gap_bottom = 0;
+    Reset();
+  }
+  void Resume(Tick now) {
+    if (playing) return;
+    managed = playing = true;
+    if (!environment.seed) environment.seed = unsigned(now) * 277u | 1u;
+    offset = environment.elapsed;
+    resumed_at = now;
+    fading = environment.light;
+  }
+  void Trim() {
+    halo.Reset();
+    gradient.Reset();
+    notes = {};
+    maps = {};
+    cached.Reset();
+  }
+  bool Prepare(ID2D1RenderTarget* rt) { return Bind(rt); }
+  bool Save(Checkpoint& out) const {
+    static_assert(std::is_trivially_copyable_v<EnvironmentState>);
+    static_assert(sizeof(environment) == 24 + EnvironmentState::capacity * 12 +
+                                        nova_stage::kMaxOps * 4);
+    static_assert(sizeof(environment) <= sizeof(out.bytes));
+    if (playing || !environment.seed) return false;
+    out = {};
+    std::memcpy(out.bytes, &environment, sizeof(environment));
+    return true;
+  }
+  bool Restore(const Checkpoint& in) {
+    if (playing) return false;
+    EnvironmentState state{};
+    std::memcpy(&state, in.bytes, sizeof(state));
+    if (state.version != environment.version || !state.seed || state.reserved ||
+        state.cursor >= state.capacity) return false;
+    for (float light : state.light)
+      if (!(light >= 0 && light <= 1)) return false;
+    for (auto birth : state.births)
+      if (birth > state.elapsed) return false;
+    Suspend();
+    environment = state;
+    return true;
+  }
   // Layout coordinates, independent of the stage height and font metrics.
   // Region order can reverse on upward layouts. Never use stale dimensions.
   void Arrange(const NovaUIRegions& regions) {
@@ -846,9 +944,16 @@ class Scene {
     if (FAILED(rt->CreateSolidColorBrush(ColorF(0xffffff), &brush)))
       return false;
     PaintTools p{rt, brush.Get(), maps[N].Get()};
-    time.Update(spec, input, w);
     const auto elapsed = now >= input.first_ms ? now - input.first_ms : 0;
-    const float sec = float(elapsed % 3600000) * .001f;
+    if (managed) {
+      environment.elapsed = offset + (now >= resumed_at ? now - resumed_at : 0);
+    } else {
+      // v1 hosts do not send lifecycle messages. Keep session-local playback.
+      if (time.session != input.session) environment = {};
+      environment.seed = unsigned(input.session) * 277u;
+      environment.elapsed = elapsed;
+    }
+    time.Update(spec, registry, input, now, w, environment);
     const float age = Age(now, time.last);
     bool running = false;
     D2D1_MATRIX_3X2_F save;
@@ -860,29 +965,31 @@ class Scene {
     for (size_t i = 0; i < spec.ops.size(); i++) {
       const auto& op = spec.ops[i];
       const auto& a = op.args;
-      if (nova_stage::UsesLayer(op)) {
+      const auto kind = registry[i].effect;
+      const Tick phase = registry[i].Uses(Environment) ? environment.elapsed : elapsed;
+      const float sec = float(phase % 3600000) * .001f;
+      if (kind == Effect::Image || kind == Effect::Blink || kind == Effect::Gather) {
         Sprite(p, w, i, sec, now);
-        running |= op.name == "blink" ||
-                   (op.name == "gather" && time.count >= unsigned(a[6]));
-      } else if (op.name == "pulse") {
+        running |= kind == Effect::Blink ||
+                   (kind == Effect::Gather && time.count >= unsigned(a[6]));
+      } else if (kind == Effect::Pulse) {
         Pulse(p, a, time.count, age);
         running |= time.count && age * 1000 < a[3];
-      } else if (op.name == "halo") {
-        Halo(p, a, sec, now);
+      } else if (kind == Effect::Halo) {
+        Halo(p, a, sec, now, i);
         running = true;
-      } else if (op.name == "meter") {
+      } else if (kind == Effect::Meter) {
         if (RowMeter(op)) continue;
         Meter(p, a, w * .5f, float(a[1]), float(a[3]), time.count,
               time.count ? 1 - Ease(age / .51f) : 0);
         running |= time.count && age < .51f;
-      } else if (op.name == "emit") {
-        Emit(p, a, w, elapsed, now);
-        running |= a[3] || (time.issued && age < 8);
-      } else if (op.name == "wave") {
+      } else if (kind == Effect::Emit) {
+        running |= Emit(p, a, w);
+      } else if (kind == Effect::Wave) {
         Signal(p, w, sec, now, a, time.plans[i]);
         running = true;
-      } else if (op.name != "wake") {
-        Field(p, a, w, sec, op.name == "ripple");
+      } else if (kind == Effect::Ripple || kind == Effect::Sparkle) {
+        Field(p, a, w, sec, kind == Effect::Ripple);
         running = true;
       }
     }

@@ -8,6 +8,7 @@
 #include <wrl/client.h>
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <memory>
 
 #pragma comment(lib, "windowscodecs.lib")
@@ -30,7 +31,22 @@ class Skin {
                int chip_count,
                Layout& result);
   bool Paint(ID2D1RenderTarget* target, int z_layer);
+  bool Prepare(ID2D1RenderTarget* target);
+  void Trim() {
+    bitmaps_.clear();
+    target_.Reset();
+  }
   void Invalidate() { plan_.reset(); }
+  nova_assets::Block* Lookup(const char* digest) const {
+    const auto it = decoded_.find(digest);
+    return it == decoded_.end() ? nullptr : it->second;
+  }
+  bool HasSize(UINT width, UINT height) const {
+    for (const auto& im : images_)
+      if (im.width == width && im.height == height)
+        return true;
+    return false;
+  }
 
  private:
   std::unique_ptr<NovaSkinSpec, decltype(&nova_skin_spec_free)> spec_{
@@ -38,6 +54,7 @@ class Skin {
   std::unique_ptr<NovaSkinPlanHandle, decltype(&nova_skin_plan_free)> plan_{
       nullptr, nova_skin_plan_free};
   std::vector<Image> images_;
+  std::map<std::string, nova_assets::Block*, std::less<>> decoded_;
   std::vector<NovaSkinImageSize> sizes_;
   ComPtr<ID2D1RenderTarget> target_;
   std::vector<ComPtr<ID2D1Bitmap>> bitmaps_;
@@ -83,11 +100,15 @@ bool Skin::Read(const fs::path& dir) {
         np::lower(np::path_extension(name)) != "png" || !hashes.count(name))
       return false;
     Image image{};
-    if (!ReadFileBytes(dir / name, budget, bytes) ||
-        np::lower(hashes[name]) != np::sha256(bytes) ||
-        !Decode(factory.Get(), bytes, image, NOVA_SKIN_MAX_EDGE, remaining))
+    if (!ReadFileBytes(dir / name, budget, bytes))
+      return false;
+    const auto digest = np::sha256(bytes);
+    if (digest.size() != 64 || np::lower(hashes[name]) != digest ||
+        !Decode(factory.Get(), bytes, image, NOVA_SKIN_MAX_EDGE, remaining,
+                Lookup(digest.c_str())))
       return false;
     budget -= bytes.size();
+    decoded_.emplace(digest, image.pixels.get());
     sizes_.push_back({int(image.width), int(image.height)});
     images_.push_back(std::move(image));
   }
@@ -116,13 +137,11 @@ bool Skin::Arrange(const NovaUIRegions& regions,
   return true;
 }
 
-bool Skin::Paint(ID2D1RenderTarget* target, int z_layer) {
-  const auto* plan = nova_skin_plan_view(plan_.get());
-  if (!target || !plan)
+bool Skin::Prepare(ID2D1RenderTarget* target) {
+  if (!target)
     return false;
   if (target_.Get() != target) {
-    bitmaps_.clear();
-    target_.Reset();
+    Trim();
     std::vector<ComPtr<ID2D1Bitmap>> fresh;
     fresh.reserve(images_.size());
     const auto props =
@@ -132,7 +151,7 @@ bool Skin::Paint(ID2D1RenderTarget* target, int z_layer) {
     for (const auto& im : images_) {
       ComPtr<ID2D1Bitmap> bmp;
       if (FAILED(target->CreateBitmap(D2D1::SizeU(im.width, im.height),
-                                      im.pixels.data(), im.width * 4, props,
+                                      im.data(), im.width * 4, props,
                                       &bmp)))
         return false;
       fresh.push_back(std::move(bmp));
@@ -140,6 +159,13 @@ bool Skin::Paint(ID2D1RenderTarget* target, int z_layer) {
     bitmaps_.swap(fresh);
     target_ = target;
   }
+  return true;
+}
+
+bool Skin::Paint(ID2D1RenderTarget* target, int z_layer) {
+  const auto* plan = nova_skin_plan_view(plan_.get());
+  if (!plan || !Prepare(target))
+    return false;
   // Snap shared patch edges to the same physical pixel. Independent
   // antialiasing of two fractional rectangles otherwise leaves a hairline.
   D2D1_MATRIX_3X2_F matrix;
@@ -180,6 +206,27 @@ void* WINAPI Open(const wchar_t* theme_path) noexcept {
     // An unavailable or invalid visual component must never break composition.
   }
   return nullptr;
+}
+
+BOOL WINAPI PrepareDevice(void* handle, ID2D1RenderTarget* target) noexcept {
+  try {
+    return handle && static_cast<Skin*>(handle)->Prepare(target);
+  } catch (...) {
+    return FALSE;
+  }
+}
+
+void WINAPI TrimDevice(void* handle) noexcept {
+  if (handle)
+    static_cast<Skin*>(handle)->Trim();
+}
+
+nova_assets::Block* WINAPI Lookup(void* handle, const char* digest) noexcept {
+  return handle && digest ? static_cast<Skin*>(handle)->Lookup(digest) : nullptr;
+}
+
+BOOL WINAPI HasSize(void* handle, UINT width, UINT height) noexcept {
+  return handle && static_cast<Skin*>(handle)->HasSize(width, height);
 }
 
 void WINAPI Close(void* handle) noexcept {
@@ -225,4 +272,17 @@ NovaSkinGetApi(UINT version) noexcept {
   static constexpr nova_skin::Api api{nova_skin::Open, nova_skin::Close,
                                       nova_skin::Arrange, nova_skin::Paint};
   return version == nova_skin::kVersion ? &api : nullptr;
+}
+
+extern "C" __declspec(dllexport) const nova_skin::DeviceApi* WINAPI
+NovaSkinGetDeviceApi(UINT version) noexcept {
+  static constexpr nova_skin::DeviceApi api{nova_skin::PrepareDevice,
+                                            nova_skin::TrimDevice};
+  return version == nova_skin::kDeviceVersion ? &api : nullptr;
+}
+
+extern "C" __declspec(dllexport) const nova_assets::SkinApi* WINAPI
+NovaSkinGetAssetsApi(UINT version) noexcept {
+  static constexpr nova_assets::SkinApi api{nova_skin::Lookup, nova_skin::HasSize};
+  return version == nova_assets::kVersion ? &api : nullptr;
 }

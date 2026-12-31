@@ -78,4 +78,29 @@ struct TypingApi {
                       const Input* input, ULONGLONG now, UINT* next_ms);
 };
 using GetTypingApi = const TypingApi*(WINAPI*)(UINT version);
+
+// Optional, independently versioned. All callbacks run on the rendering
+// thread. open() still prepares CPU assets on a worker. Suspend before
+// clearing input, resume before the first visible paint. The host excludes
+// time spent hidden from Clock::elapsed_ms, and resets quiet_ms on input.
+// trim() only evicts device resources. prepare_device() is optional warm-up;
+// paint also binds lazily. Neither operation advances playback.
+inline constexpr UINT kLifecycleVersion = 1;
+struct LifecycleApi {
+  void(WINAPI* suspend)(void* handle, ULONGLONG now);
+  void(WINAPI* resume)(void* handle, ULONGLONG now);
+  void(WINAPI* trim)(void* handle);
+  BOOL(WINAPI* prepare_device)(void* handle, ID2D1RenderTarget* target);
+};
+using GetLifecycleApi = const LifecycleApi*(WINAPI*)(UINT version);
+
+// Opaque in-memory snapshot for one revision of the same skin. Save while
+// suspended. Restore before resume. Never serialize or reuse across themes.
+inline constexpr UINT kCheckpointVersion = 1;
+struct alignas(8) Checkpoint { BYTE bytes[4096]; };
+struct CheckpointApi {
+  BOOL(WINAPI* save)(void* handle, Checkpoint* snapshot);
+  BOOL(WINAPI* restore)(void* handle, const Checkpoint* snapshot);
+};
+using GetCheckpointApi = const CheckpointApi*(WINAPI*)(UINT version);
 }  // namespace nova_motion

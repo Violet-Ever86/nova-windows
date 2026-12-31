@@ -1,6 +1,7 @@
 // Exercise the published DLL ABI using a 160 x 96 software target. No HWND,
 // desktop, registry, IME, network or third-party artwork is involved.
 #include "../Api.h"
+#include "../Lifecycle.h"
 #include "../NotePlan.h"
 #include <NovaPlugins.h>
 #include <wincodec.h>
@@ -20,6 +21,45 @@ using Pixels = std::vector<BYTE>;
   std::to_string(__LINE__) + ": " #test); } while (false)
 
 namespace {
+void CheckRegistry() {
+  using namespace nova_motion;
+  const auto base = Asset | Frame;
+  const auto mixed = Environment | Session;
+  constexpr struct {
+    const char* op;
+    Effect kind;
+    unsigned flags;
+  } cases[] = {
+      {"image 1 0 0 0 20 20", Effect::Image, 0},
+      {"blink 1 0 0 0 20 20 400 250", Effect::Blink, Environment},
+      {"gather 1 1 0 0 20 20 4 200 10", Effect::Gather, Session},
+      {"wave 2 2 10 4 20", Effect::Wave, Environment},
+      {"wave 2 2 10 4 20 8 10 2", Effect::Wave, mixed},
+      {"pulse 8 8 4 240", Effect::Pulse, Session},
+      {"halo 8 8 4 420 16 92", Effect::Halo, mixed},
+      {"meter 0 9 110 8 8 1", Effect::Meter, Session},
+      {"emit 0 0 40 3 0 8 9", Effect::Emit, Environment},
+      {"emit 0 0 40 3 1 8 9", Effect::Emit, mixed},
+      {"sparkle 0 0 10 40 8", Effect::Sparkle, Environment},
+      {"ripple 0 0 10 40 8", Effect::Ripple, Environment},
+      {"wake 0 2 158 11 920 34 6549503 16758732", Effect::Wake, Session}};
+  for (const auto& c : cases) {
+    nova_stage::Spec spec;
+    CHECK(nova_stage::Parse(std::string("NOVASTAGE 1\nheight 64\n") + c.op, spec));
+    const auto r = RegisterStage(spec.ops.front());
+    CHECK(r.effect == c.kind && r.lifetimes == (base | c.flags));
+  }
+  CHECK(!RegisterStage({"unknown", {}}).lifetimes && !RegisterAtlas(-1, {}));
+  for (int anchor : {NOVA_FX_BACKGROUND, NOVA_FX_LEFT, NOVA_FX_RIGHT}) {
+    CHECK(RegisterAtlas(anchor, {}) == (base | Environment));
+    CHECK(RegisterAtlas(anchor, "\nplays=000\n") == (base | Environment));
+    CHECK(RegisterAtlas(anchor, "\nplays=001\n") == (base | Session));
+  }
+  for (int anchor : {NOVA_FX_STAMP, NOVA_FX_GLIDE, NOVA_FX_FLIGHT})
+    CHECK(RegisterAtlas(anchor, {}) == (base | Session));
+  std::cout << "PASS lifetime registration of 11 commands, 6 anchors and mixed variants\n";
+}
+
 void CheckNotePlans() {
   using nm::stage::NotePlan;
   unsigned forms = 0;
@@ -115,6 +155,8 @@ struct Test {
   const nm::TypingApi* typing;
   const nm::FocusApi* decoration;
   const nm::TargetApi* targets;
+  const nm::LifecycleApi* life;
+  const nm::CheckpointApi* checkpoint;
   ComPtr<IWICBitmap> bitmap;
   ComPtr<ID2D1RenderTarget> rt;
   UINT delay = 0;
@@ -123,7 +165,9 @@ struct Test {
         stage(Load<nm::GetStageApi>(dll, "NovaMotionGetStageApi")),
         typing(Load<nm::GetTypingApi>(dll, "NovaMotionGetTypingApi")),
         decoration(Load<nm::GetFocusApi>(dll, "NovaMotionGetFocusApi")),
-        targets(Load<nm::GetTargetApi>(dll, "NovaMotionGetTargetApi")) {
+        targets(Load<nm::GetTargetApi>(dll, "NovaMotionGetTargetApi")),
+        life(Load<nm::GetLifecycleApi>(dll, "NovaMotionGetLifecycleApi")),
+        checkpoint(Load<nm::GetCheckpointApi>(dll, "NovaMotionGetCheckpointApi")) {
     ComPtr<IWICImagingFactory> wic;
     ComPtr<ID2D1Factory> factory;
     CHECK(SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr,
@@ -136,17 +180,18 @@ struct Test {
     rt->SetDpi(96, 96);
     rt->SetTransform(D2D1::Matrix3x2F::Translation(0, 64));
   }
+  void Arrange(void* p) {
+    NovaUIRegions regions{};
+    regions.panel_rect = regions.main_row_rect = {0, 0, 160, 32};
+    nova_skin::Insets margin{};
+    CHECK(api->arrange(p, &regions, &margin));
+    CHECK(!margin.left && !margin.right && !margin.top && !margin.bottom);
+    CHECK(!targets->select(p, &regions, nullptr));
+  }
   auto Open(const Files& files, const std::string& corrupt = {}) {
     auto path = Fixture(files, corrupt);
     std::unique_ptr<void, decltype(api->close)> player(api->open(path.c_str()), api->close);
-    if (player) {
-      NovaUIRegions regions{};
-      regions.panel_rect = regions.main_row_rect = {0, 0, 160, 32};
-      nova_skin::Insets margin{};
-      CHECK(api->arrange(player.get(), &regions, &margin));
-      CHECK(!margin.left && !margin.right && !margin.top && !margin.bottom);
-      CHECK(!targets->select(player.get(), &regions, nullptr));
-    }
+    if (player) Arrange(player.get());
     return player;
   }
   template<class Paint>
@@ -177,6 +222,123 @@ struct Test {
   Pixels Legacy(void* p, UINT ms) {
     nm::Clock clock{ms, 0, 0};
     return Draw([&] { CHECK(api->paint(p, rt.Get(), &clock, &delay)); });
+  }
+  void ResumeScene() {
+    auto files = minimal;
+    files["stage.novafx"] =
+        "NOVASTAGE 1\nheight 64\nwave 10 10 12 6 18\n"
+        "ripple 5 5 48 15 14\nsparkle 8 8 1 37 12\n"
+        "blink 7 1 0 12 22 18 800 300\nhalo 36 26 15 850 18 92\n"
+        "emit 0 0 62 3 1 8 9\n";
+    auto owner = Open(files);
+    auto* p = owner.get();
+    nm::Checkpoint snapshot{};
+    CHECK(p && !life->prepare_device(nullptr, rt.Get()) && !life->prepare_device(p, nullptr));
+    CHECK(!checkpoint->restore(p, &snapshot));
+    CHECK(life->prepare_device(p, rt.Get()) && life->prepare_device(p, rt.Get()));
+    life->resume(p, 1000);
+    const auto idle = Stage(p, 0, 1000, 1000);
+    life->resume(p, 1250);  // An extra notification must not restart the clock.
+    const auto before = Stage(p, 5, 1250, 1450);
+    CHECK(delay && idle != before && !checkpoint->save(p, &snapshot));
+    // No catch-up. Even the last 42 ms between a paint and hide are excluded.
+    life->suspend(p, 1492);
+    life->suspend(p, 1550);
+    stage->reset(p);
+    CHECK(!Visible(Stage(p, 18, 1500, 1600)) && !delay);
+    CHECK(checkpoint->save(p, &snapshot));
+    auto invalid = snapshot;
+    invalid.bytes[0] ^= 0xff;
+    CHECK(!checkpoint->restore(p, &invalid));
+    life->trim(p);
+    life->trim(p);
+    Arrange(p);
+    life->resume(p, 601500);
+    CHECK(before == Stage(p, 0, 601500, 601500, 2));
+    // Saturated emitter budget follows the visible population across sessions.
+    // A fresh key does not immediately add light until the attack starts.
+    CHECK(before == Stage(p, 1, 601500, 601500, 2));
+    CHECK(!checkpoint->restore(p, &snapshot));
+    CHECK(before != Stage(p, 1, 601500, 601640, 2));
+    owner.reset();
+    auto restored = Open(files);
+    p = restored.get();
+    CHECK(p && checkpoint->restore(p, &snapshot));
+    CHECK(life->prepare_device(p, rt.Get()));
+    Arrange(p);
+    life->resume(p, 981100);
+    CHECK(before == Stage(p, 0, 981100, 981100, 3));
+    CHECK(delay && before != Stage(p, 0, 981100, 982000, 3));
+    std::cout << "PASS exact scene continuity, trim/rebind, checkpoint, no hidden ticks, emitter budget\n";
+  }
+  void ResetSession() {
+    auto files = minimal;
+    files["stage.novafx"] += "wave 9 9 48 4 14 8 10 2\n";
+    auto owner = Open(files);
+    auto* p = owner.get();
+    CHECK(p);
+    life->resume(p, 1000);
+    const auto charged = Stage(p, 16, 1100, 2100);
+    CHECK(Visible(charged, 64, 9, 96, 33));
+    life->suspend(p, 2100);
+    nm::Checkpoint snap{};
+    CHECK(checkpoint->save(p, &snap));
+    Arrange(p);
+    life->resume(p, 801000);
+    const auto fresh = Stage(p, 0, 801000, 801000);
+    CHECK(!Visible(fresh, 64, 9, 96, 33));
+    auto reference = Open(files);
+    CHECK(reference && Stage(reference.get(), 0, 1000, 2100) == fresh);
+    CHECK(checkpoint->restore(reference.get(), &snap));
+    Arrange(reference.get());
+    life->resume(reference.get(), 901000);
+    CHECK(Stage(reference.get(), 0, 901000, 901000) == fresh);
+    std::cout << "PASS counter, note plan and gather reset while retaining the wave phase\n";
+  }
+  void ResumeAtlas() {
+    for (bool once : {true, false}) {
+      std::string atlas = motion;
+      if (once) atlas.insert(atlas.find("columns="), "plays=1\n");
+      auto owner = Open({{"theme.yaml", "name: Beacon\n"}, {"motion.novafx", atlas},
+                         {"focus.novafx", focus}});
+      auto* p = owner.get();
+      CHECK(p);
+      life->resume(p, 1000);
+      const auto first = Legacy(p, 0);
+      const auto second = Legacy(p, 130);
+      CHECK(first != second);
+      life->suspend(p, 1130);
+      CHECK(!Visible(Legacy(p, 130)) && !delay);
+      life->trim(p);
+      CHECK(life->prepare_device(p, rt.Get()));
+      Arrange(p);
+      CHECK(first == Legacy(p, 0) && !delay); // Reduced motion.
+      life->resume(p, 601130);
+      CHECK(Legacy(p, 130) == (once ? first : second));
+      CHECK(Legacy(p, 230) == (once ? second : first));
+    }
+    std::cout << "PASS atlas loop resume, finite restart and reduced-motion pose\n";
+  }
+  void Emission() {
+    auto files = minimal;
+    files["stage.novafx"] = "NOVASTAGE 1\nheight 64\nemit 10 10 58 0 1 2 4\n";
+    auto a = Open(files);
+    auto b = Open(files);
+    CHECK(a && b);
+    life->resume(a.get(), 1000);
+    life->resume(b.get(), 1000);
+    Stage(a.get(), 2, 1100, 1100);
+    auto on_time = Stage(a.get(), 2, 1100, 1450);
+    CHECK(delay && Visible(on_time));
+    CHECK(on_time == Stage(b.get(), 99, 1100, 1450));
+    life->suspend(a.get(), 1500);
+    Arrange(a.get());
+    life->resume(a.get(), 512000);
+    CHECK(on_time == Stage(a.get(), 1, 512000, 512000, 2));
+    CHECK(Stage(a.get(), 2, 512649, 512649, 2) == Stage(b.get(), 99, 1100, 2099));
+    CHECK(Stage(a.get(), 3, 512650, 512650, 2) != Stage(b.get(), 99, 1100, 2100));
+    CHECK(!Visible(Stage(a.get(), 4, 512650, 520650, 2)) && !delay);
+    std::cout << "PASS coalesced emit, pause-safe rolling budget and no stale particle replay\n";
   }
   void Threshold() {
     auto owner = Open(minimal);
@@ -464,6 +626,11 @@ int wmain(int argc, wchar_t** argv) {
   try {
     CHECK(module);
     Test test(module);
+    CheckRegistry();
+    test.ResumeScene();
+    test.ResetSession();
+    test.ResumeAtlas();
+    test.Emission();
     test.Threshold();
     test.Halo();
     test.Wake();
