@@ -35,6 +35,11 @@ int main() {
   np::Files basic = {{"theme.yaml", "name: Test\n"}};
   auto plugin = Inspect(basic);
   assert(plugin.usable() && !plugin.has_motion && !plugin.has_static_skin);
+  auto fonts = basic;
+  fonts["theme.yaml"] += "font:\n  mono: Consolas\n  preedit_face: Georgia\n";
+  assert(Inspect(fonts).usable());
+  fonts["theme.yaml"] += "  preedit_typo: Georgia\n";
+  assert(!Inspect(fonts).usable());
   const std::string skin = "version: 2\nframe: frame.png\nslice: [1,1,1,1]\n";
   const std::string decoration = "decorations:\n  - {image: layer-16.png, side: top}\n";
   np::Files still = basic;

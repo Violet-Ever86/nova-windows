@@ -341,7 +341,7 @@ struct NovaRenderer::Impl {
   UINT motion_delay = 0;
   nova_motion::Input input{};
   NovaUIStyle ui{};
-  std::wstring face, latin, mono;
+  std::wstring face, latin, mono, preedit;
   std::map<std::pair<int, int>, ComPtr<IDWriteTextFormat>> formats;
   NovaUIContentHandle* content = nullptr;
   NovaUILayout* layout = nullptr;
@@ -373,7 +373,9 @@ struct NovaRenderer::Impl {
       return it->second.Get();
     std::wstring f = face;
     DWRITE_FONT_WEIGHT weight = DWRITE_FONT_WEIGHT_NORMAL;
-    if (role != NOVA_FONT_BODY) {
+    if (role == NOVA_FONT_LETTER && !preedit.empty()) {
+      f = preedit;
+    } else if (role != NOVA_FONT_BODY) {
       f = mono.empty() ? L"Consolas" : mono;
       if (role == NOVA_FONT_LABEL)
         weight = DWRITE_FONT_WEIGHT_MEDIUM;
@@ -683,14 +685,15 @@ bool NovaRenderer::BuildContent(IDWriteFactory* dwrite,
     return false;
   }
   NovaUIStyle ui = UIStyleOf(style);
-  std::wstring face = style.face, latin, mono;
+  std::wstring face = style.face, latin, mono, preedit;
   if (style.theme) {
     face = FirstFace(ThemeText(style.theme, "font/face"));
     latin = FirstFace(ThemeText(style.theme, "font/latin"));
     mono = FirstFace(ThemeText(style.theme, "font/mono"));
+    preedit = FirstFace(ThemeText(style.theme, "font/preedit_face"));
   }
   if (d.dwrite != dwrite || d.face != face || d.latin != latin ||
-      d.mono != mono || d.ui.font_size != ui.font_size) {
+      d.mono != mono || d.preedit != preedit || d.ui.font_size != ui.font_size) {
     d.formats.clear();
   }
   d.dwrite = dwrite;
@@ -705,6 +708,7 @@ bool NovaRenderer::BuildContent(IDWriteFactory* dwrite,
   d.face = face;
   d.latin = latin;
   d.mono = mono;
+  d.preedit = preedit;
   d.source = view;
   if (d.layout) {
     nova_ui_layout_free(d.layout);

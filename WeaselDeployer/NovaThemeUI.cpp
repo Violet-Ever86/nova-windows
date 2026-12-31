@@ -753,9 +753,8 @@ void build_fields() {
     r.field = f;
     r.key = f.key;
     const int id = IDC_FIELD + i * 2;
-    const auto label = r.key == "font/face"   ? L"中文字体"
-                       : r.key == "font/mono" ? L"英文字体"
-                                              : nova_theme::wide(f.label);
+    const auto label = r.key == "font/face" ? L"中文字体"
+                                             : nova_theme::wide(f.label);
     m.make(L"STATIC", label.c_str(), SS_LEFT, x, y + 3, label_w, 20);
     switch (f.kind) {
       case NOVA_THEME_NUMBER: {
@@ -798,8 +797,7 @@ void build_fields() {
     }
     y += 30;
     const std::wstring note =
-        r.key == "font/mono" ? L"英文、拼音与序号。留空沿用默认字体。"
-        : r.key == "font/face" ? L"中文与正文中的其他文字。留空使用系统字体。"
+        r.key == "font/face" ? L"中文与正文中的其他文字。留空使用系统字体。"
                                : nova_theme::wide(f.note);
     if (!note.empty()) {
       const int h = text_height(e.fonts, note, control_w);

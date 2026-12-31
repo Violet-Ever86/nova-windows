@@ -623,6 +623,35 @@ void test_motion(Graphics& g, const fs::path& dll, const fs::path& root,
   std::cout << "PASS motion-only, mixed, reduced motion, idle, damaged and missing component\n";
 }
 
+void test_letter_font(Graphics& g, const fs::path& fixture, NovaUIContent tree) {
+  auto s = style(fixture);
+  REQUIRE(nova_ui_theme_set(s.theme.get(), "font/mono", "Consolas"));
+  tree.letters = "wiwi";
+  NovaRenderer host;
+  auto measure = [&](const char* face) {
+    REQUIRE(nova_ui_theme_set(s.theme.get(), "font/preedit_face", face));
+    REQUIRE(host.BuildContent(g.dw.Get(), &tree, s, 600, false));
+    std::vector<double> widths;
+    NovaUIHit h{};
+    for (int i = 0; host.GetHit(i, &h); ++i) {
+      if (h.action != NOVA_ACTION_LETTER)
+        continue;
+      const auto& r = h.rect;
+      REQUIRE(host.HitTest(r.x + r.width * .5, r.y + r.height * .5) == i);
+      widths.push_back(r.width);
+    }
+    REQUIRE(widths.size() == 4);
+    return std::make_pair(widths, g.draw(host, 1.5f));
+  };
+  const auto fallback = measure("");
+  const auto custom = measure("Georgia");
+  REQUIRE(fallback.first[0] == fallback.first[1]);
+  REQUIRE(custom.first[0] > custom.first[1]);
+  REQUIRE(custom.second != fallback.second);
+  REQUIRE(measure("") == fallback);
+  std::cout << "PASS independent preedit font, glyph hit tests and cache reset\n";
+}
+
 void run(const fs::path& dll, const fs::path& root, const fs::path& exported) {
   const auto base = style(root / "grid-lamp-base"),
              full = style(root / "grid-lamp-static");
@@ -645,6 +674,7 @@ void run(const fs::path& dll, const fs::path& root, const fs::path& exported) {
   tree.letters = "deng";
   tree.cursor = 4;
   Graphics g;
+  test_letter_font(g, root / "grid-lamp-base", tree);
   {
     NovaRenderer host;
     auto state = [&](const NovaRenderer::Style& s, bool expected,

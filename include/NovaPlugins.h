@@ -2022,7 +2022,7 @@ struct Check {
     static const std::unordered_map<std::string,
                                     std::unordered_set<std::string>>
         kSec = {
-            {"font", {"face", "latin", "mono", "size", "preedit_size"}},
+            {"font", {"face", "latin", "mono", "size", "preedit_size", "preedit_face"}},
             {"shape",
              {"card_radius", "chip_radius", "edge", "chip_padding",
               "column_gap", "row_height", "chip_height", "selected_char",
@@ -3245,7 +3245,7 @@ inline std::string folder_stamp(const fs::path& dir) {
 // 跳过数百 MB 模型重复 SHA-256。文件大小/修改时间/增删或 Nova 版本变化即失效。
 // Include the validator revision: distinct betas can share a numeric version.
 inline std::string scan_contract_version() {
-  return std::string(resolve_nova_version(kRawNovaVersion)) + ":annotations-v1:stage-v1";
+  return std::string(resolve_nova_version(kRawNovaVersion)) + ":annotations-v1:stage-v1:preedit-face";
 }
 
 inline std::map<std::string, std::string> load_disk_scan_cache(
