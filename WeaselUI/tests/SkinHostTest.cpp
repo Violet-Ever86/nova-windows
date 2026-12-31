@@ -421,6 +421,78 @@ void test_motion(Graphics& g, const fs::path& dll, const fs::path& root,
   }
   fs::copy_file(dll, nova_theme::component);
   {
+    // Exercise the optional component together with v2 slot replacements
+    // (v5 Windows ABI), across both expansion directions and all layouts.
+    const auto slots = dir / "slots";
+    fs::copy(focus, slots, fs::copy_options::recursive);
+    const std::string artwork(png, sizeof(png) - 1);
+    auto add = [](const fs::path& folder, const char* file, const std::string& data) {
+      std::ofstream(folder / file, std::ios::binary) << data;
+      std::ofstream(folder / "manifest.yaml", std::ios::app | std::ios::binary)
+          << "\n  " << file << ": " << nova_plugins::sha256(data) << "\n";
+    };
+    add(slots, "art.png", artwork);
+    add(slots, "skin.yaml",
+        "version: 2\npreedit_skin: {image: art.png, slice: [1,0,1,0]}\n"
+        "chip_focus_skin: {image: art.png, slice: [1,0,1,0]}\n");
+    // Multiple frames force a timer even with a stationary glide decoration.
+    add(slots, "motion.novafx",
+        "NOVAFX 1\nanchor=background\ncolumns=3\ndurations=80,80,80\n"
+        "viewport=1\nband_height=1\n\n" + artwork);
+    NovaUIChoice alts[] = {{"等"}, {"登"}};
+    NovaUIBlock block{};
+    block.word.text = "灯";
+    block.to = 4;
+    block.focused = 1;
+    block.alts = alts;
+    block.alt_count = 2;
+    NovaUIContent tree{};
+    tree.blocks = &block;
+    tree.block_count = 1;
+    tree.letters = "deng";
+    tree.cursor = 4;
+    auto s = style(slots);
+    auto fallback = style(root / "grid-lamp-base");
+    for (auto mode : {"segmented", "classic", "horizontal", "input_box"}) {
+      REQUIRE(nova_ui_theme_set(s.theme.get(), "layout/mode", mode));
+      REQUIRE(nova_ui_theme_set(fallback.theme.get(), "layout/mode", mode));
+      for (bool up : {false, true}) {
+        NovaRenderer live, original;
+        REQUIRE(live.BuildContent(g.dw.Get(), &tree, s, 620, up));
+        REQUIRE(original.BuildContent(g.dw.Get(), &tree, fallback, 620, up));
+        REQUIRE(live.has_motion() && live.skin_layout() &&
+                live.skin_layout()->replaces != 0);
+        compare(original, live);
+        g.draw(live, 1.5f, false);
+        REQUIRE(live.NextMotionFrame() == 80);
+      }
+    }
+
+    // Pixels outside the fixed band must be identical to the base theme.
+    const auto band = dir / "band";
+    fs::copy(root / "grid-lamp-base", band, fs::copy_options::recursive);
+    add(band, "motion.novafx",
+        "NOVAFX 1\nanchor=background\ncolumns=1\ndurations=80\n"
+        "band_height=12\n\n" + artwork);
+    const auto fixed = style(band);
+    for (bool up : {false, true}) {
+      NovaRenderer live, original;
+      REQUIRE(live.BuildContent(g.dw.Get(), &tree, fixed, 620, up));
+      REQUIRE(original.BuildContent(g.dw.Get(), &tree, base, 620, up));
+      compare(original, live);
+      REQUIRE(live.has_motion());
+      auto actual = g.draw(live, 1.f, false);
+      auto expected = g.draw(original, 1.f, false);
+      REQUIRE(actual.size() == expected.size() && actual != expected);
+      auto skip = std::size_t(std::ceil(live.width())) * 4 * 13;
+      REQUIRE(actual.size() > skip * 2);
+      auto start = up ? 0 : skip;
+      REQUIRE(std::memcmp(actual.data() + start, expected.data() + start,
+                          actual.size() - skip) == 0);
+    }
+    std::cout << "PASS v2 slots + viewport + focus, fixed band clipping and hit maps\n";
+  }
+  {
     NovaRenderer both;
     build(both, style(mixed));
     REQUIRE(both.has_motion() && both.content_left() > 0);

@@ -14,9 +14,15 @@ NovaMotionRenderer\build.cmd output ..\nova-macos\nova-ui
 
 共享规范见 nova-macos/nova-ui/schema/effects.md。动效字段位于 motion.novafx。宿主只在可信安装目录加载模块，沿用皮肤加载队列。模块复核清单和素材摘要，再调用共享内核预检。WIC 在工作线程一次解码，渲染线程按目标缓存 D2D 位图。隐藏时取消计时，换主题时释放旧状态。每次只请求下一次重绘，间隔至少 34 毫秒。
 
+## 展开方向和图层
+
+beta.15 的 NovaRenderer 将共享布局的完整 panel_rect 和 upward 交给动效组件。组件通过 nova_fx_sample_layout 计算图集取样区和逻辑绘制区。非 viewport 背景和挂件默认使用 84 逻辑像素的固定高度，可用 band_height 覆盖。备选向下或向上超出动效时，超出部分保留主题底色。大图背景可用 viewport=1 沿输入边取景，随面板展开露出更多画面。两种方式都不改变文字、选区或点击范围。
+
+静态组件采用上游 v5 接口，可接收每个词块的几何数据。宿主依次绘制面板底图、背景动效、连接线、部件底图及未替换的底色、选框装饰、选字与文字。静态组件和动效组件各自申请所需的窗口边距，宿主取各侧的最大值。两者可以单独安装。
+
 ## 验证
 
-构建 Release 后，将工坊仓库放在同级，设置 BOOST_ROOT。下面的命令会检查实际 Direct2D 输出、命中区、异步加载和主题缓存。第二条命令也可传入解压后的混合皮肤目录，要求包含与方格灯相同的边框和 motion.novafx，以检查显示、隐藏和再次显示。
+构建 Release 后，将工坊仓库放在同级，设置 BOOST_ROOT。下面的命令会检查实际 Direct2D 输出、命中区、异步加载和主题缓存。若提供同目录的动效组件，还会覆盖四种布局的 v2 部件底图与视窗、选框组合，以及向上和向下展开时固定背景的像素边界。第二条命令也可传入解压后的混合皮肤目录，要求包含与方格灯相同的边框和 motion.novafx，以检查显示、隐藏和再次显示。
 
 ~~~bat
 WeaselUI\tests\skin-host.cmd output\NovaSkinRenderer.dll ..\Nova-skin-studio\tests\fixtures\grid-lamp

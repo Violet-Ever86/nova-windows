@@ -54,7 +54,8 @@ struct Track {
     return true;
   }
 
-  bool Draw(ID2D1RenderTarget* rt, const NovaFxFrame& frame, float radius) {
+  bool Draw(ID2D1RenderTarget* rt, const NovaFxFrame& frame, float radius,
+            const NovaUIRect* panel = nullptr) {
     if (rt != target.Get()) {
       brush.Reset();
       bitmap.Reset();
@@ -69,7 +70,7 @@ struct Track {
         return false;
       target = rt;
     }
-    if (background && radius > 0) {
+    if (background && radius > 0 && panel) {
       if (!brush && FAILED(rt->CreateBitmapBrush(bitmap.Get(), &brush)))
         return false;
       const auto& src = frame.src;
@@ -78,8 +79,12 @@ struct Track {
                   sy = float(dst.height / src.height);
       brush->SetTransform(D2D1::Matrix3x2F(
           sx, 0, 0, sy, float(dst.x - src.x * sx), float(dst.y - src.y * sy)));
-      rt->FillRoundedRectangle(D2D1::RoundedRect(Rect(dst), radius, radius),
+      // Clip the artwork without adding rounded cutouts at the internal
+      // edge where a fixed banner meets the extended candidate area.
+      rt->PushAxisAlignedClip(Rect(dst), D2D1_ANTIALIAS_MODE_ALIASED);
+      rt->FillRoundedRectangle(D2D1::RoundedRect(Rect(*panel), radius, radius),
                                brush.Get());
+      rt->PopAxisAlignedClip();
       return true;
     }
     rt->DrawBitmap(bitmap.Get(), Rect(frame.dst), 1.f,
@@ -91,6 +96,7 @@ struct Track {
 struct Player {
   Track motion, focus;
   NovaFxScene scene{};
+  bool upward = false;
   NovaFxFocus state{};
 };
 
@@ -145,10 +151,12 @@ BOOL WINAPI Arrange(void* handle,
   auto& player = *static_cast<Player*>(handle);
   const auto& p = regions->panel_rect;
   player.scene.panel = p;
+  player.upward = regions->upward != 0;
   if (!player.motion.spec)
     return player.focus.spec != nullptr;
   NovaFxFrame frame{};
-  if (!nova_fx_sample(player.motion.spec.get(), &player.scene, &frame))
+  if (!nova_fx_sample_layout(player.motion.spec.get(), &player.scene,
+                             player.upward, &frame))
     return FALSE;
   extra->left = float((std::max)(0., p.x - frame.dst.x));
   extra->right =
@@ -169,8 +177,9 @@ BOOL WINAPI Paint(void* handle,
   if (!player.motion.spec)
     return TRUE;
   NovaFxFrame frame{};
-  if (!nova_fx_sample(player.motion.spec.get(), &player.scene, &frame) ||
-      !player.motion.Draw(target, frame, clock->card_radius))
+  if (!nova_fx_sample_layout(player.motion.spec.get(), &player.scene,
+                             player.upward, &frame) ||
+      !player.motion.Draw(target, frame, clock->card_radius, &player.scene.panel))
     return FALSE;
   *next_ms = frame.next_ms;
   return TRUE;
