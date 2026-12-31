@@ -1,9 +1,11 @@
 // Exercise the published DLL ABI using a 160 x 96 software target. No HWND,
 // desktop, registry, IME, network or third-party artwork is involved.
 #include "../Api.h"
+#include "../NotePlan.h"
 #include <NovaPlugins.h>
 #include <wincodec.h>
 #include <wrl/client.h>
+#include <cstring>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
@@ -17,6 +19,39 @@ using Pixels = std::vector<BYTE>;
   std::to_string(__LINE__) + ": " #test); } while (false)
 
 namespace {
+void CheckNotePlans() {
+  using nm::stage::NotePlan;
+  unsigned forms = 0;
+  bool example = false, other = false, compact = false;
+  for (unsigned seed = 0; seed < 512; ++seed) {
+    for (unsigned units : {1u, 2u, 7u, 8u, 127u, 128u}) {
+      NotePlan plan, narrow;
+      plan.Build(units, units * 24.f, 11, seed);
+      narrow.Build(units, units * 12.f, 11, seed);
+      CHECK(narrow.count <= plan.count);
+      compact |= narrow.count < plan.count;
+      for (const auto& score : {plan, narrow}) {
+        std::string weights;
+        unsigned used = 0;
+        for (unsigned i = 0; i < score.count; ++i) {
+          const auto& g = score.groups[i];
+          CHECK(g.start == used && g.form < NotePlan::Count);
+          forms |= 1u << g.form;
+          used += g.pair() ? 2 : 1;
+          weights += g.pair() ? '2' : '1';
+        }
+        CHECK(used == units);
+        if (units == 8) {
+          example |= weights == "112121";
+          other |= weights != "112121";
+        }
+      }
+    }
+  }
+  CHECK(example && other && compact && forms == (1u << NotePlan::Count) - 1);
+  std::cout << "PASS note group budgets, random partitions and all six forms\n";
+}
+
 // Four pixels square, green on the left and magenta on the right. This
 // doubles as a two-frame atlas and a small non-character gather sprite.
 const BYTE tile[] = {
@@ -260,6 +295,50 @@ struct Test {
     }
     std::cout << "PASS row meter, reversed rows, zero gap, legacy stage anchor\n";
   }
+  void WaveNotes() {
+    auto files = minimal;
+    files["stage.novafx"] = "NOVASTAGE 1\nheight 64\nwave 15 15 28 7 32 12 10 2\n";
+    auto owner = Open(files);
+    CHECK(owner && stage->height(owner.get()) == 64);
+    // Compare at the same wave phase, after the particles have settled.
+    auto sample = [&](UINT count, UINT epoch = 1) {
+      return Stage(owner.get(), count, 1300, 2400, epoch);
+    };
+    auto previous = sample(0);
+    CHECK(delay && Visible(previous));
+    const auto empty = previous;
+    for (UINT note = 1; note <= 12; ++note) {
+      CHECK(sample(2 * note - 1) == previous);
+      auto next = sample(2 * note);
+      int left = 0, right = 0;
+      for (int y = 0; y < 64; ++y)
+        for (int x = 0; x < 160; ++x) {
+          const int i = 4 * (160 * y + x);
+          if (std::memcmp(previous.data() + i, next.data() + i, 4)) {
+            ++(x < 80 ? left : right);
+            // On a transparent stage a dark contour would produce opaque,
+            // low-luminance pixels around otherwise bright noteheads.
+            if (next[i + 3] > 185)
+              CHECK(next[i] + next[i + 1] + next[i + 2] > 1.3f * next[i + 3]);
+          }
+        }
+      CHECK(delay && left + right > 0);
+      if (note == 1) CHECK(left > right);
+      if (note == 12) CHECK(right > left);
+      previous.swap(next);
+    }
+    CHECK(sample(37) == previous);
+    CHECK(sample(0, 2) == empty);
+    const auto gathering = Stage(owner.get(), 2, 2200, 2400, 2);
+    CHECK(gathering != empty);
+    const auto other = sample(24, 3);
+    CHECK(other != previous && sample(24, 3) == other);
+    // Same seed and clock reproduce a settled arrangement even when
+    // all of the intermediate input snapshots have been skipped.
+    CHECK(sample(24, 1) == previous);
+    CHECK(gathering != sample(2, 2));
+    std::cout << "PASS wave notes, two-key steps, gathering, stable session variation, saturation and reset\n";
+  }
   void Ambient() {
     // A stage with no external sprites must schedule itself even at count 0.
     auto ambient = minimal;
@@ -333,6 +412,8 @@ int wmain(int argc, wchar_t** argv) {
     test.Threshold();
     test.Wake();
     test.RowMeter();
+    CheckNotePlans();
+    test.WaveNotes();
     test.Ambient();
     test.Fallback();
   } catch (const std::exception& e) {

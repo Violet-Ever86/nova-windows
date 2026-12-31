@@ -2,6 +2,7 @@
 // v2-pre. Data-only scene playback for the optional motion component.
 // Positions are logical pixels relative to the top inset of the static frame.
 #include "Api.h"
+#include "NoteGlyph.h"
 #include "../NovaSkinRenderer/Bitmap.h"
 #include <NovaPlugins.h>
 #include <nova_stage.h>
@@ -28,14 +29,6 @@ inline float Ease(float x) {
   x = Clamp(x);
   return x * x * (3.f - 2.f * x);
 }
-inline float Rand(unsigned n) {
-  n ^= n >> 16;
-  n *= 0x7feb352du;
-  n ^= n >> 15;
-  n *= 0x846ca68bu;
-  n ^= n >> 16;
-  return (n & 65535u) / 65536.f;
-}
 inline float Age(Tick now, Tick t) {
   return now >= t ? float(now - t) * .001f : 0.f;
 }
@@ -50,15 +43,30 @@ struct Timeline {
   Tick session = 0, last = 0;
   unsigned count = 0, issued = 0;
   std::array<Spawn, 256> spawns{};
+  // Recent key times keep overlapping gathers independent. Older notes
+  // are already settled. Coalesced snapshots share one arrival time.
+  std::array<Tick, 16> key_times{};
   std::array<Tick, nova_stage::kMaxOps> marks{};
-  void Update(const nova_stage::Spec& spec, const Input& input) {
+  std::array<NotePlan, nova_stage::kMaxOps> plans{};
+  unsigned Seed() const { return unsigned(session ^ (session >> 32)); }
+  void Update(const nova_stage::Spec& spec, const Input& input, float width) {
     if (session != input.session) {
       *this = {};
       session = input.session;
+      for (size_t i = 0; i < spec.ops.size(); ++i) {
+        const auto& op = spec.ops[i];
+        const auto& a = op.args;
+        if (op.name == "wave" && a.size() == 8) {
+          const unsigned seed = Seed() * 541u + unsigned(input.first_ms) * 31u + unsigned(i);
+          plans[i].Build(a[5], width - a[0] - a[1], float(a[6]), seed);
+        }
+      }
     }
     if (input.sequence <= count)
       return;
     last = input.last_ms;
+    for (unsigned j = 0; j < key_times.size() && j < input.sequence - count; ++j)
+      key_times[(input.sequence - j) % key_times.size()] = last;
     for (size_t i = 0; i < spec.ops.size(); i++) {
       const auto& op = spec.ops[i];
       const auto& a = op.args;
@@ -184,6 +192,7 @@ class Scene {
   std::array<nova_bitmap::Image, N> images{};
   std::array<ComPtr<ID2D1Bitmap>, N + 1> maps;
   ComPtr<ID2D1LinearGradientBrush> gradient;
+  std::array<NoteGlyph, NotePlan::Count> notes;
   ComPtr<ID2D1RenderTarget> cached;
   struct Point {
     float x, y;
@@ -302,6 +311,7 @@ class Scene {
             palette.Get(), &next)))
       return false;
     gradient = next;
+    notes = {};
     maps.swap(fresh);
     cached = rt;
     return true;
@@ -318,7 +328,83 @@ class Scene {
                           3.25f * sinf(.307f * d) *
                               powf(.5f + .5f * cosf(.111f * d + sec), 5.f));
   }
-  void Signal(PaintTools p, float w, float sec, const Params& args) {
+  // Samples follow the actual glyph contours as the wave moves.
+  static void GatherNote(PaintTools p, const NoteGlyph& shape, float cx, float cy,
+                         float size, float t, unsigned pattern, int tint, UINT ink) {
+    const float alpha = Ease(t * 7) * (1 - Ease((t - .7f) / .3f));
+    for (unsigned j = 0; j < shape.points; ++j) {
+      const unsigned seed = 739 * pattern + 13 * j;
+      const float s = 1 - Ease((t - .15f * Rand(seed)) / .85f);
+      const float angle = Rand(seed + 1) * tau + s * 1.7f;
+      const float radius = (3 + Rand(seed + 2) * 10) * s;
+      const float px = cx + size * (shape.targets[j].x + cosf(angle) * radius - 4 * s);
+      const float py = cy + size * (shape.targets[j].y + sinf(angle) * radius);
+      const float r = size * (.23f + .42f * Rand(seed + 3));
+      if (j % 5 == 0) p.glow(px, py, 3 * r, 3 * r, tint, alpha);
+      p.box(px - r, py - r, 2 * r, 2 * r, j % 3 ? ink : 0xfffce8, alpha);
+    }
+  }
+
+  void NoteProgress(PaintTools p, ID2D1Factory* factory, float span, float sec,
+                    Tick now, const Params& a, const NotePlan& plan) {
+    const unsigned per_note = unsigned(a[7]);
+    const unsigned units = time.count / per_note;
+    if (!units || !plan.count) return;
+    const float pitch = span / plan.count;
+    if (pitch < 1.5f) return;
+    const float scale = (std::min)(float(a[6]) * .1f, pitch * .077f);
+    D2D1_MATRIX_3X2_F save;
+    p.t->GetTransform(&save);
+    for (unsigned i = 0; i < plan.count; ++i) {
+      const auto& group = plan.groups[i];
+      if (units <= group.start) break;
+      const auto form = group.form;
+      const float u = (i + .5f) / plan.count;
+      const unsigned seed = time.Seed() * 541u + i * 19u;
+      const unsigned first_key = (group.start + 1) * per_note;
+      const float x = span * u, cx = a[0] + x, line = Wave(x, span, sec, a);
+      const float drift = sinf(tau * Rand(seed + 2) + sec * (1.28f + Rand(seed + 3)));
+      const float lift = (.54f - Rand(seed + 4)) * 7.6f;
+      const float cy = line + scale * (lift + drift * (1.2f + Rand(seed + 5)));
+      const int tint = u < .28f || u > .86f ? 0 : u < .56f ? 2 : 1;
+      const UINT ink = tint == 0 ? 0xffe5b5 : tint == 1 ? 0xaefaff : 0xffbce5;
+      const float angle = drift * tau / 72.f;
+      auto progress = [&](unsigned key) {
+        return time.count - key < time.key_times.size()
+                 ? Age(now, time.key_times[key % time.key_times.size()]) / .45f : 2.f;
+      };
+      auto paint = [&](NotePlan::Form kind, float px, float py, float t, float fade) {
+        auto& glyph = notes[kind];
+        if (fade <= 0 || !glyph.Prepare(factory, kind)) return;
+        if (t < 1) GatherNote(p, glyph, px, py, scale, t, seed, tint, ink);
+        const float opacity = Ease((t - .53f) / .47f) * fade;
+        if (opacity <= 0) return;
+        const float flash = opacity * (1 - Ease((t - .9f) / .54f));
+        const float size = scale * (1 + .06f * flash);
+        // A translucent fill and diffuse light share the sky's palette.
+        // Do not add an opaque keyline around the glyph.
+        const float radius = kind >= NotePlan::OpenPair ? 10.f : 6.f;
+        p.glow(px, py - 3 * size, radius * size, 8 * size, tint, .42f * opacity + .3f * flash);
+        if (flash > 0)
+          p.sparkle(px - 1.4f * size, py - 6 * size, 1.9f * size, 0xfffce4, flash);
+        const float c = size * cosf(angle), s = size * sinf(angle);
+        p.t->SetTransform(D2D1::Matrix3x2F(c, s, -s, c, px, py) * save);
+        p.color(ink, .83f * opacity + .15f * flash);
+        p.t->FillGeometry(glyph.path.Get(), p.b);
+        p.t->SetTransform(save);
+      };
+      if (group.pair()) {
+        const bool complete = time.count >= first_key + per_note;
+        const float t = complete ? progress(first_key + per_note) : 0;
+        paint(NotePlan::Quarter, cx - NoteGlyph::kHalfSpacing * scale, cy + NoteGlyph::Rise(form) * scale,
+              progress(first_key), 1 - Ease((t - .53f) / .47f));
+        if (complete) paint(form, cx, cy, t, 1);
+      } else {
+        paint(form, cx, cy, progress(first_key), 1);
+      }
+    }
+  }
+  void Signal(PaintTools p, float w, float sec, Tick now, const Params& args, const NotePlan& plan) {
     const float start = float(args[0]), span = w - start - args[1],
                 baseline = float(args[2]);
     if (span <= 0)
@@ -357,6 +443,8 @@ class Scene {
       p.glow(x, baseline, 7, 6, 0, .67f);
       p.sparkle(x, baseline, 1.5f, 0xffebae, 1);
     }
+    if (args.size() == 8)
+      NoteProgress(p, factory.Get(), span, sec, now, args, plan);
   }
 
   float Attenuation(float x, float y) const {
@@ -668,7 +756,7 @@ class Scene {
     if (FAILED(rt->CreateSolidColorBrush(ColorF(0xffffff), &brush)))
       return false;
     PaintTools p{rt, brush.Get(), maps[N].Get()};
-    time.Update(spec, input);
+    time.Update(spec, input, w);
     const auto elapsed = now >= input.first_ms ? now - input.first_ms : 0;
     const float sec = float(elapsed % 3600000) * .001f;
     const float age = Age(now, time.last);
@@ -698,7 +786,7 @@ class Scene {
         Emit(p, a, w, elapsed, now);
         running |= a[3] || (time.issued && age < 8);
       } else if (op.name == "wave") {
-        Signal(p, w, sec, a);
+        Signal(p, w, sec, now, a, time.plans[i]);
         running = true;
       } else if (op.name != "wake") {
         Field(p, a, w, sec, op.name == "ripple");
