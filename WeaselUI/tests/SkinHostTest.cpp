@@ -9,6 +9,7 @@
 
 #include "../../NovaSkinRenderer/Api.h"
 #include "../NovaRenderer.h"
+#include "../TypingChip.h"
 using Microsoft::WRL::ComPtr;
 using weasel::NovaRenderer;
 namespace fs = std::filesystem;
@@ -18,6 +19,47 @@ namespace fs = std::filesystem;
       throw std::runtime_error(#test); \
   } while (false)
 namespace {
+
+void test_typing_chip() {
+  NovaUIBlock blocks[3]{};
+  NovaUIChipRegion chips[3]{};
+  for (int i = 0; i < 3; ++i) {
+    blocks[i].from = 2 * i;
+    blocks[i].to = 2 * i + 2;
+    chips[i].rect = {10. + i * 50., 40., 42., 22.};
+  }
+  // Wrap the last chip above the other two. Raw screen position and the
+  // first overview item must not override source order or the actual caret.
+  chips[2].rect = {10., 8., 33., 22.};
+  blocks[0].overview = 1;
+  NovaUIContent c{};
+  c.blocks = blocks;
+  c.block_count = 3;
+  c.cursor = 6;
+  auto selected = [&] { return weasel::TypingChip(c, chips, 3); };
+  REQUIRE(selected().y == 8.);
+  chips[2].rect.width = 58.;
+  REQUIRE(selected().width == 58.);
+  c.cursor = 4;
+  REQUIRE(selected().x == 60.);
+  c.cursor = 2;
+  REQUIRE(selected().x == 10. && selected().y == 40.);
+  int map[] = {0, 1, 3, 4, 7, 8, 10};
+  c.letter_map = map;
+  c.letter_map_count = 7;
+  c.has_letter_cursor = 1;
+  c.letter_cursor = 5;
+  REQUIRE(selected().x == 60.);
+  chips[0].focused = 1;
+  REQUIRE(selected().x == 10. && selected().y == 40.);
+  chips[0].focused = 0;
+  c.has_letter_cursor = 0;
+  c.cursor = 9;  // unfinished letters beyond the current tree
+  REQUIRE(selected().y == 8.);
+  chips[2].rect.width = 0.;
+  REQUIRE(selected().x == 60.);
+  REQUIRE(weasel::TypingChip(c, nullptr, 0).width == 0.);
+}
 
 NovaRenderer::Style style(const fs::path& path) {
   NovaRenderer::Style s;
@@ -820,6 +862,7 @@ int wmain(int argc, wchar_t** argv) {
     return 2;
   int status = 0;
   try {
+    test_typing_chip();
     run(argv[1], argv[2], argv[3]);
   } catch (const std::exception& e) {
     std::cerr << "FAILED " << e.what() << '\n';

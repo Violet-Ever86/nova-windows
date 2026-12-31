@@ -1,4 +1,5 @@
 #include "NovaRenderer.h"
+#include "TypingChip.h"
 #include "../NovaSkinRenderer/Api.h"
 #include "../NovaMotionRenderer/Api.h"
 #include <NovaLoaderLock.h>
@@ -80,6 +81,7 @@ NovaUIStyle UIStyleOf(const NovaRenderer::Style& style) {
 // release to the next safe entry on this rendering thread in that case.
 struct SkinInstance {
   const nova_motion::StageApi* stage_api = nullptr;
+  const nova_motion::TypingApi* typing_api = nullptr;
   UINT stage_height = 0;
   HMODULE module = nullptr;
   const nova_skin::Api* api = nullptr;
@@ -97,6 +99,7 @@ struct SkinInstance {
       motion_api->close(motion);
     motion = nullptr;
     stage_api = nullptr;
+    typing_api = nullptr;
     stage_height = 0;
   }
 
@@ -208,6 +211,12 @@ SkinPtr OpenSkin(const std::filesystem::path& theme) {
       if (height && height <= 512) {
         skin->stage_api = api;
         skin->stage_height = height;
+        auto get_typing = reinterpret_cast<nova_motion::GetTypingApi>(
+            GetProcAddress(skin->motion_module, "NovaMotionGetTypingApi"));
+        const auto* typing =
+            get_typing ? get_typing(nova_motion::kTypingVersion) : nullptr;
+        if (typing && typing->paint)
+          skin->typing_api = typing;
       }
     }
   }
@@ -340,6 +349,7 @@ struct NovaRenderer::Impl {
   ULONGLONG started = 0, activity = 0;
   UINT motion_delay = 0;
   nova_motion::Input input{};
+  NovaUIRect typing_chip{};
   NovaUIStyle ui{};
   std::wstring face, latin, mono, preedit;
   std::map<std::pair<int, int>, ComPtr<IDWriteTextFormat>> formats;
@@ -360,6 +370,7 @@ struct NovaRenderer::Impl {
     view = nullptr;
     regions = nullptr;
     source = nullptr;
+    typing_chip = {};
     chips.clear();
   }
 
@@ -763,6 +774,8 @@ bool NovaRenderer::BuildContent(IDWriteFactory* dwrite,
 #endif
   if (d.skin) {
     d.decoration = {};
+    if (d.skin->typing_api)
+      d.typing_chip = TypingChip(*view, raw_chips, chip_count);
     const bool images = d.skin->handle && d.regions &&
                         d.skin->api->arrange(d.skin->handle, d.regions,
                                              d.chips.empty() ? nullptr : d.chips.data(),
@@ -1013,6 +1026,20 @@ bool NovaRenderer::Paint(ID2D1RenderTarget* rt, float scale, int hover,
                                    !animate, &delay)) {
       d.skin->focus_api = nullptr;
     } else if (animate && delay && (!d.motion_delay || delay < d.motion_delay)) {
+      d.motion_delay = delay;
+    }
+  }
+  // Type events come only from SyncTyping. Reflow, selection changes and
+  // deletions can change the rectangle without advancing the sequence.
+  if (has_skin && skin_ok && animate && d.input.session && d.skin->motion &&
+      d.skin->stage_api && d.skin->typing_api &&
+      d.decoration.frame.top + d.skin->stage_height <= 0) {
+    const NovaUIRect* chip = d.typing_chip.width > 0 ? &d.typing_chip : nullptr;
+    UINT delay = 0;
+    if (!d.skin->typing_api->paint(d.skin->motion, rt, &d.decoration.frame,
+                                   chip, &d.input, now, &delay)) {
+      d.skin->typing_api = nullptr;
+    } else if (delay && (!d.motion_delay || delay < d.motion_delay)) {
       d.motion_delay = delay;
     }
   }

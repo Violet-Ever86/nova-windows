@@ -76,6 +76,7 @@ int Visible(const Pixels& pixels, int x1 = 0, int y1 = 0, int x2 = 160, int y2 =
 struct Test {
   const nm::Api* api;
   const nm::StageApi* stage;
+  const nm::TypingApi* typing;
   const nm::FocusApi* decoration;
   const nm::TargetApi* targets;
   ComPtr<IWICBitmap> bitmap;
@@ -84,6 +85,7 @@ struct Test {
   explicit Test(HMODULE dll)
       : api(Load<nm::GetApi>(dll, "NovaMotionGetApi")),
         stage(Load<nm::GetStageApi>(dll, "NovaMotionGetStageApi")),
+        typing(Load<nm::GetTypingApi>(dll, "NovaMotionGetTypingApi")),
         decoration(Load<nm::GetFocusApi>(dll, "NovaMotionGetFocusApi")),
         targets(Load<nm::GetTargetApi>(dll, "NovaMotionGetTargetApi")) {
     ComPtr<IWICImagingFactory> wic;
@@ -167,6 +169,97 @@ struct Test {
     CHECK(Stage(p, 0, 4100, 4100, 2) == start); // Coalesced hide and show.
     std::cout << "PASS stage only, pulse decay, 3-key threshold, repeat, jump, reset, clip\n";
   }
+  void Wake() {
+    auto files = minimal;
+    files["stage.novafx"] =
+        "NOVASTAGE 1\nheight 64\nwake 0 2 136 8 720 28 65535 16752579\n";
+    auto owner = Open(files);
+    auto* p = owner.get();
+    CHECK(p && stage->height(p) == 64);
+    const D2D1_RECT_F rect{4, -64, 156, 29};
+    const NovaUIRect left{10, 2, 36, 18}, right{94, 2, 52, 18};
+    auto sample = [&](const NovaUIRect* chip, unsigned seq, UINT at, UINT now,
+                      UINT session = 1) {
+      nm::Input input{session, 1000, at, seq};
+      return Draw([&] {
+        CHECK(typing->paint(p, rt.Get(), &rect, chip, &input, now, &delay));
+      });
+    };
+    CHECK(!Visible(Stage(p, 1, 1100, 1100)) && !delay);
+    auto first = sample(&left, 1, 1100, 1210);
+    CHECK(delay && Visible(first, 4, 78, 54, 93) && !Visible(first, 70, 64));
+    CHECK(first == sample(&right, 1, 1100, 1210));  // selection alone
+    auto both = sample(&right, 3, 1230, 1300);
+    CHECK(Visible(both, 4, 77, 52, 93) && Visible(both, 90, 78, 156, 93));
+    CHECK(!Visible(both, 0, 93) && !Visible(both, 0, 0, 160, 64));
+    CHECK(!Visible(sample(&right, 3, 1230, 2100)) && !delay);
+    CHECK(!Visible(sample(nullptr, 4, 2130, 2130)));
+    CHECK(!Visible(sample(&left, 4, 2130, 2140)));
+    CHECK(Visible(sample(&left, 5, 2150, 2200)));
+    CHECK(!Visible(sample(&left, 0, 2210, 2210, 2)));
+    stage->reset(p);
+    CHECK(Visible(sample(&right, 1, 2300, 2300)));
+    std::cout << "PASS typing wake, two chips, clipping, expiration and reset\n";
+  }
+  void RowMeter() {
+    auto files = minimal;
+    files["stage.novafx"] = "NOVASTAGE 1\nheight 64\nmeter 0 0 80 8 16 1 1\n";
+    auto owner = Open(files);
+    CHECK(owner && stage->height(owner.get()) == 64);
+    const D2D1_RECT_F frame{0, -64, 160, 32};
+    auto sample = [&](void* p, UINT count, UINT now) {
+      nm::Input input{1, 1000, 1100, count};
+      return Draw([&] {
+        CHECK(typing->paint(p, rt.Get(), &frame, nullptr, &input, now, &delay));
+      });
+    };
+    NovaUIRegions r{};
+    r.panel_rect = r.main_row_rect = {0, 0, 160, 32};
+    r.has_blocks = r.has_preedit = r.has_candidates = 1;
+    auto arrange = [&](void* p) {
+      nova_skin::Insets margin{};
+      CHECK(api->arrange(p, &r, &margin));
+      CHECK(!targets->select(p, &r, nullptr));
+    };
+    auto confined = [](const Pixels& pixels, int top, int bottom) {
+      // The render target is translated by the 64-pixel stage inset.
+      const int n = Visible(pixels);
+      CHECK(n > 0 && n == Visible(pixels, 0, 64 + top, 160, 64 + bottom));
+    };
+    void* p = owner.get();
+    r.preedit_rect = {4, 1, 100, 9};
+    r.candidates_rect = {4, 16, 146, 16};
+    arrange(p);
+    CHECK(!Visible(Stage(p, 1, 1100, 1100)));
+    confined(sample(p, 1, 1100), 10, 16);
+    CHECK(delay);
+    auto settled = sample(p, 1, 1700);
+    CHECK(!delay && settled != sample(p, 8, 1700));
+
+    r.upward = 1;
+    r.candidates_rect = {4, 0, 146, 17};
+    r.preedit_rect = {4, 23, 100, 9};
+    arrange(p);
+    confined(sample(p, 8, 1700), 17, 23);
+    r.preedit_rect.y = 17;
+    arrange(p);
+    CHECK(!Visible(sample(p, 9, 1700)) && !delay);
+
+    // Six arguments and explicit target 0 both stay on the original stage.
+    r.preedit_rect.y = 23;
+    Pixels legacy;
+    for (auto suffix : {"\n", " 0\n"}) {
+      files["stage.novafx"] = std::string("NOVASTAGE 1\nheight 64\nmeter 0 44 80 8 16 1") + suffix;
+      auto old = Open(files);
+      CHECK(old);
+      arrange(old.get());
+      auto top = Stage(old.get(), 8, 1100, 1700);
+      CHECK(Visible(top) && (legacy.empty() || legacy == top));
+      CHECK(!Visible(sample(old.get(), 8, 1700)));
+      legacy = top;
+    }
+    std::cout << "PASS row meter, reversed rows, zero gap, legacy stage anchor\n";
+  }
   void Ambient() {
     // A stage with no external sprites must schedule itself even at count 0.
     auto ambient = minimal;
@@ -238,6 +331,8 @@ int wmain(int argc, wchar_t** argv) {
     CHECK(module);
     Test test(module);
     test.Threshold();
+    test.Wake();
+    test.RowMeter();
     test.Ambient();
     test.Fallback();
   } catch (const std::exception& e) {

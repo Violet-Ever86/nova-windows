@@ -107,10 +107,80 @@ struct PaintTools {
   }
 };
 
+// Each input leaves its own short-lived footprint. A repaint, a selection
+// change or a wrap must not pick up and move a previously emitted wave.
+struct WakeTrack {
+  struct Mark {
+    Tick at;
+    unsigned seed;
+    float x, y, width;
+  };
+  std::array<Mark, 4> marks{};
+  Tick session = 0;
+  unsigned count = 0;
+
+  void Update(const Input& input, const NovaUIRect* chip) {
+    if (!input.session || input.session != session) {
+      *this = {};
+      session = input.session;
+    }
+    if (!session || input.sequence <= count)
+      return;
+    count = input.sequence;
+    if (!chip || !(chip->width > 0 && chip->height > 0))
+      return;
+    // A snapshot can represent more than one key. Only the newest one has
+    // a known rectangle. Do not replay missed events on the same word.
+    for (size_t i = marks.size() - 1; i > 0; --i)
+      marks[i] = marks[i - 1];
+    marks[0] = {input.last_ms, count, float(chip->x + chip->width * .5),
+                float(chip->y + chip->height), float(chip->width)};
+  }
+
+  static void Draw(PaintTools p, const Mark& m, const Params& a, float t,
+                   float gain) {
+    const float x = m.x + a[0], y = m.y + a[1];
+    const float rx = m.width * (.005f * a[2]), ry = a[3] * .5f;
+    const float energy = gain * (1 - Ease(t));
+    const float spread = 1 - (1 - t) * (1 - t);
+    p.glow(x, y, rx * (.65f + .5f * spread), ry * 2.1f, 3, .8f * energy);
+    p.glow(x, y, rx * .68f, ry * 1.05f, 4, .65f * energy);
+    // Broken, foreshortened crests, fading independently on the two shores.
+    for (int wave = 0; wave < 2; ++wave) {
+      const float phase = t - .18f * wave;
+      if (phase < 0) continue;
+      const float r = .14f + .86f * (1 - powf(1 - phase, 2.6f));
+      const float alpha = energy * (wave ? .68f : .98f);
+      for (int i = 0; i < 48; ++i) {
+        const float b = tau * i / 48, end = b + tau / 48;
+        const float value = Clamp(.68f + .42f * sinf(5 * b + m.seed + 4 * t));
+        const float cx = x + rx * r * cosf(b), cy = y + ry * r * sinf(b);
+        p.line(cx, cy, x + rx * r * cosf(end), y + ry * r * sinf(end),
+               .8f - .35f * t, a[6 + ((i / 24) ^ wave)], alpha * value);
+      }
+    }
+    for (int i = 0; i < a[5]; ++i) {
+      const unsigned k = 137 * m.seed + 19 * i;
+      const float angle = tau * Rand(k), radius = (.2f + spread) * (.55f + Rand(k + 1) * .47f);
+      const float px = x + rx * radius * cosf(angle);
+      const float py = y + ry * (radius * sinf(angle) -
+                  4 * t * (1 - t) * Rand(k + 2) * 1.52f);
+      const float light = energy * (.6f + .4f * cosf(t * 17 + angle));
+      const float size = .43f + 1.1f * Rand(k + 3);
+      p.glow(px, py, size * 3.6f, size * 2.3f, 3 + i % 2, light);
+      p.sparkle(px, py, size, a[6 + i % 2], light);
+    }
+  }
+};
+
 class Scene {
   static constexpr unsigned N = NOVA_SKIN_MAX_DECORATIONS;
   nova_stage::Spec spec;
   Timeline time;
+  const Params* wake = nullptr;
+  WakeTrack trail;
+  float gap_top = 0, gap_bottom = 0;
+  bool has_row_meter = false;
   std::array<nova_bitmap::Image, N> images{};
   std::array<ComPtr<ID2D1Bitmap>, N + 1> maps;
   ComPtr<ID2D1LinearGradientBrush> gradient;
@@ -163,6 +233,10 @@ class Scene {
     size_t remaining = NOVA_SKIN_MAX_TOTAL_PIXELS, bytes = 8 * 1024 * 1024;
     for (size_t index = 0; index < spec.ops.size(); ++index) {
       auto& op = spec.ops[index];
+      if (op.name == "wake")
+        wake = &op.args;
+      if (RowMeter(op))
+        has_row_meter = true;
       if (!nova_stage::UsesLayer(op))
         continue;
       const int id = op.args[0];
@@ -199,9 +273,11 @@ class Scene {
     }
     // Cache radial falloff once per render target, including a transparent
     // edge.
-    constexpr int stride = 64 * 3;
+    constexpr int stride = 64 * 5;
     std::array<BYTE, 64 * stride * 4> pixels{};
-    constexpr UINT colors[] = {0xff873e, 0x68ebff, 0xff78bc};
+    const UINT colors[] = {0xff873e, 0x68ebff, 0xff78bc,
+                           wake ? UINT((*wake)[6]) : 0u,
+                           wake ? UINT((*wake)[7]) : 0u};
     for (int y = 0; y < 64; y++)
       for (int x = 0; x < stride; x++) {
         const float u = (x % 64 - 31.5f) / 31.5f, v = (y - 31.5f) / 31.5f;
@@ -354,13 +430,16 @@ class Scene {
         Particle(p, a, w, 673u * key.id + seed, Age(now, key.at), true);
   }
 
+  static bool RowMeter(const nova_stage::Op& op) {
+    return op.name == "meter" && op.args.size() == 7 && op.args[6] == 1;
+  }
+
   static void Meter(PaintTools p,
                     const Params& a,
-                    float w,
+                    float center_x, float y, float h,
                     unsigned n,
                     float pulse) {
-    const float center = w * .5f + a[0], y = float(a[1]), width = float(a[2]),
-                h = float(a[3]);
+    const float center = center_x + a[0], width = float(a[2]);
     const unsigned steps = unsigned(a[4]);
     const float step = width / steps, start = center - width * .5f,
                 mid = y + h * .5f;
@@ -521,7 +600,61 @@ class Scene {
     return {};
   }
   UINT Height() const { return UINT(spec.height); }
-  void Reset() { time = {}; }
+  void Reset() { time = {}; trail = {}; }
+  // Layout coordinates, independent of the stage height and font metrics.
+  // Region order can reverse on upward layouts. Never use stale dimensions.
+  void Arrange(const NovaUIRegions& regions) {
+    gap_top = gap_bottom = 0;
+    if (!has_row_meter || !regions.has_blocks || !regions.has_preedit ||
+        !regions.has_candidates)
+      return;
+    const auto& code = regions.preedit_rect;
+    const auto& body = regions.candidates_rect;
+    if (code.height <= 0 || body.height <= 0)
+      return;
+    gap_top = float(code.y < body.y ? code.y + code.height : body.y + body.height);
+    gap_bottom = float((std::max)(code.y, body.y));
+  }
+
+  bool PaintTyping(ID2D1RenderTarget* rt, const D2D1_RECT_F& frame,
+                   const NovaUIRect* chip, const Input& input, Tick now,
+                   UINT& delay) {
+    delay = 0;
+    if (wake) trail.Update(input, chip);
+    const float duration = wake ? (*wake)[4] * .001f : 0;
+    const bool active = trail.marks[0].seed && Age(now, trail.marks[0].at) < duration;
+    const bool meter = input.session && gap_bottom > gap_top;
+    if (!active && !meter) return true;
+    ComPtr<ID2D1SolidColorBrush> brush;
+    if (!Bind(rt) || FAILED(rt->CreateSolidColorBrush(ColorF(0xffffff), &brush)))
+      return false;
+    PaintTools p{rt, brush.Get(), maps[N].Get()};
+    rt->PushAxisAlignedClip(frame, D2D1_ANTIALIAS_MODE_ALIASED);
+    if (meter) {
+      const float age = Age(now, input.last_ms);
+      const float pulse = input.sequence ? 1 - Ease(age / .51f) : 0;
+      rt->PushAxisAlignedClip(RectF(frame.left, gap_top, frame.right, gap_bottom),
+                              D2D1_ANTIALIAS_MODE_ALIASED);
+      for (const auto& op : spec.ops) {
+        if (!RowMeter(op)) continue;
+        const auto& a = op.args;
+        const float h = (std::min)(float(a[3]), gap_bottom - gap_top);
+        const float y = (gap_top + gap_bottom - h) * .5f + a[1];
+        Meter(p, a, (frame.left + frame.right) * .5f, y, h, input.sequence, pulse);
+      }
+      rt->PopAxisAlignedClip();
+      if (pulse > 0) delay = 33;
+    }
+    for (size_t i = active ? trail.marks.size() : 0; i > 0; --i) {
+      const auto& m = trail.marks[i - 1];
+      const float t = Age(now, m.at) / duration;
+      if (m.seed && t < 1)
+        WakeTrack::Draw(p, m, *wake, t, 1.f / (1.f + 1.15f * float(i - 1)));
+    }
+    rt->PopAxisAlignedClip();
+    if (active) delay = 33;
+    return true;
+  }
   bool Paint(ID2D1RenderTarget* rt,
              const D2D1_RECT_F& frame,
              const Input& input,
@@ -557,7 +690,9 @@ class Scene {
         Pulse(p, a, time.count, age);
         running |= time.count && age * 1000 < a[3];
       } else if (op.name == "meter") {
-        Meter(p, a, w, time.count, time.count ? 1 - Ease(age / .51f) : 0);
+        if (RowMeter(op)) continue;
+        Meter(p, a, w * .5f, float(a[1]), float(a[3]), time.count,
+              time.count ? 1 - Ease(age / .51f) : 0);
         running |= time.count && age < .51f;
       } else if (op.name == "emit") {
         Emit(p, a, w, elapsed, now);
@@ -565,7 +700,7 @@ class Scene {
       } else if (op.name == "wave") {
         Signal(p, w, sec, a);
         running = true;
-      } else {
+      } else if (op.name != "wake") {
         Field(p, a, w, sec, op.name == "ripple");
         running = true;
       }

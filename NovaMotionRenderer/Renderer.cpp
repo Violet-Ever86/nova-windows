@@ -158,6 +158,8 @@ BOOL WINAPI Arrange(void* handle,
   player.upward = regions->upward != 0;
   player.motion_area = {};
   player.current = {};
+  if (player.stage)
+    player.stage->Arrange(*regions);
   if (!player.motion.spec)
     return player.focus.spec || player.stage;
   // New targets never add margins. They remain hidden on a v1 host that
@@ -252,6 +254,20 @@ BOOL WINAPI PaintStage(void* handle, ID2D1RenderTarget* target,
   }
 }
 
+BOOL WINAPI PaintTyping(void* handle, ID2D1RenderTarget* target,
+                        const D2D1_RECT_F* frame, const NovaUIRect* chip,
+                        const Input* input, ULONGLONG now, UINT* delay) noexcept {
+  if (!handle || !target || !frame || !input || !delay)
+    return FALSE;
+  *delay = 0;
+  auto& scene = static_cast<Player*>(handle)->stage;
+  try {
+    return !scene || scene->PaintTyping(target, *frame, chip, *input, now, *delay);
+  } catch (...) {
+    return FALSE;
+  }
+}
+
 BOOL WINAPI PaintFocus(void* handle,
                        ID2D1RenderTarget* target,
                        const NovaUIRect* focus,
@@ -302,4 +318,10 @@ NovaMotionGetStageApi(UINT version) noexcept {
   static constexpr nova_motion::StageApi api{
       nova_motion::StageHeight, nova_motion::PaintStage, nova_motion::ResetStage};
   return version == nova_motion::kStageVersion ? &api : nullptr;
+}
+
+extern "C" __declspec(dllexport) const nova_motion::TypingApi* WINAPI
+NovaMotionGetTypingApi(UINT version) noexcept {
+  static constexpr nova_motion::TypingApi api{nova_motion::PaintTyping};
+  return version == nova_motion::kTypingVersion ? &api : nullptr;
 }

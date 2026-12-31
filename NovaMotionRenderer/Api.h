@@ -67,4 +67,15 @@ struct StageApi {
   void(WINAPI* reset)(void* handle);
 };
 using GetStageApi = const StageApi*(WINAPI*)(UINT version);
+
+// Optional typing attachment. Coordinates share the layout's logical space.
+// Only geometry and the existing session clock cross this boundary. A null
+// chip consumes the event without attaching it to a later selection.
+inline constexpr UINT kTypingVersion = 1;
+struct TypingApi {
+  BOOL(WINAPI* paint)(void* handle, ID2D1RenderTarget* target,
+                      const D2D1_RECT_F* frame, const NovaUIRect* chip,
+                      const Input* input, ULONGLONG now, UINT* next_ms);
+};
+using GetTypingApi = const TypingApi*(WINAPI*)(UINT version);
 }  // namespace nova_motion
