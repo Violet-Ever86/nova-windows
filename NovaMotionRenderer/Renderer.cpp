@@ -1,4 +1,5 @@
 #include "Api.h"
+#include "Stage.h"
 #include "../NovaSkinRenderer/Bitmap.h"
 #include <NovaPlugins.h>
 #include <nova_fx.h>
@@ -94,6 +95,7 @@ struct Track {
 };
 
 struct Player {
+  std::unique_ptr<stage::Scene> stage;
   Track motion, focus;
   NovaFxScene scene{};
   NovaUIRect motion_area{}, current{};
@@ -131,7 +133,8 @@ void* WINAPI Open(const wchar_t* path) noexcept {
                         hashes["motion.novafx"]);
     player->focus.Read(factory.Get(), dir / L"focus.novafx",
                        hashes["focus.novafx"], true);
-    if (player->motion.spec || player->focus.spec)
+    player->stage = stage::Scene::Open(factory.Get(), dir, hashes);
+    if (player->motion.spec || player->focus.spec || player->stage)
       return player.release();
   } catch (...) {
     // Never throw across the host boundary.
@@ -156,7 +159,7 @@ BOOL WINAPI Arrange(void* handle,
   player.motion_area = {};
   player.current = {};
   if (!player.motion.spec)
-    return player.focus.spec != nullptr;
+    return player.focus.spec || player.stage;
   // New targets never add margins. They remain hidden on a v1 host that
   // cannot supply the additional geometry via the optional TargetApi.
   if (nova_fx_target(player.motion.spec.get()) != NOVA_FX_TARGET_DEFAULT)
@@ -224,6 +227,31 @@ void WINAPI ResetFocus(void* handle) noexcept {
     static_cast<Player*>(handle)->state = {};
 }
 
+UINT WINAPI StageHeight(void* handle) noexcept {
+  auto* player = static_cast<Player*>(handle);
+  return player && player->stage ? player->stage->Height() : 0;
+}
+
+void WINAPI ResetStage(void* handle) noexcept {
+  auto* player = static_cast<Player*>(handle);
+  if (player && player->stage)
+    player->stage->Reset();
+}
+
+BOOL WINAPI PaintStage(void* handle, ID2D1RenderTarget* target,
+                       const D2D1_RECT_F* frame, const Input* input,
+                       ULONGLONG now, UINT* delay) noexcept {
+  if (!handle || !target || !frame || !input || !delay)
+    return FALSE;
+  *delay = 0;
+  auto& scene = static_cast<Player*>(handle)->stage;
+  try {
+    return scene && scene->Paint(target, *frame, *input, now, *delay);
+  } catch (...) {
+    return FALSE;
+  }
+}
+
 BOOL WINAPI PaintFocus(void* handle,
                        ID2D1RenderTarget* target,
                        const NovaUIRect* focus,
@@ -267,4 +295,11 @@ extern "C" __declspec(dllexport) const nova_motion::TargetApi* WINAPI
 NovaMotionGetTargetApi(UINT version) noexcept {
   static constexpr nova_motion::TargetApi api{nova_motion::SelectTargets};
   return version == nova_motion::kTargetVersion ? &api : nullptr;
+}
+
+extern "C" __declspec(dllexport) const nova_motion::StageApi* WINAPI
+NovaMotionGetStageApi(UINT version) noexcept {
+  static constexpr nova_motion::StageApi api{
+      nova_motion::StageHeight, nova_motion::PaintStage, nova_motion::ResetStage};
+  return version == nova_motion::kStageVersion ? &api : nullptr;
 }

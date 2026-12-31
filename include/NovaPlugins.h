@@ -36,6 +36,13 @@
 #include <utility>
 #include <vector>
 #include "NovaVersion.h"
+// Standalone plugin tools can add the shared nova-ui/include to their include
+// path. Windows builds normally have the vendored copy next to include/.
+#if __has_include("nova_stage.h")
+#include "nova_stage.h"
+#elif __has_include("../nova-ui/include/nova_stage.h")
+#include "../nova-ui/include/nova_stage.h"
+#endif
 
 namespace nova_plugins {
 
@@ -1667,6 +1674,7 @@ struct Check {
     bool has_version = false;
     int skin_version = 1;
     std::string frame_name;
+    int frame_top = 0;
     bool has_slice = false;
     std::array<int, 4> slice_vals{};
     std::vector<std::string> raw_decorations;
@@ -1748,6 +1756,8 @@ struct Check {
         if (!parse_skin_insets(val, 256, &ins))
           errors.push_back(
               u8"skin.yaml 的 frame_padding 应为 4 个 0 到 256 的整数");
+        else
+          frame_top = ins[1];
       } else if (key == "min_width") {
         if (!parse_skin_int(val, 0, static_cast<int>(kSkinMaxEdge), &iv))
           errors.push_back(u8"skin.yaml 的 min_width 应为 0 到 2048 的整数");
@@ -1965,6 +1975,31 @@ struct Check {
       errors.push_back(u8"skin.yaml 引用的图片总大小不能超过 8 MB");
     if (total_pixels > kSkinMaxPngPixels)
       errors.push_back(u8"skin.yaml 引用的图片总像素不能超过 4194304 像素");
+
+    // Referencing an image in the stage cannot enlarge the set of files a
+    // skin may read. check_files already verified every manifest digest and
+    // the loop above applied the shared PNG byte and pixel budgets.
+    const auto stage = files.find("stage.novafx");
+    if (stage != files.end()) {
+#ifdef NOVA_STAGE_VERSION
+      nova_stage::Spec spec;
+      if (!nova_stage::Parse(stage->second, spec)) {
+        errors.push_back(u8"stage.novafx 格式或参数无效，文件不能超过 16 KiB");
+      } else {
+        if (!has_frame || frame_top < spec.height)
+          errors.push_back(u8"stage.novafx 需要 skin.yaml 的 frame，且 frame_padding 顶部留白不能小于动效高度");
+        std::set<std::string> layers;
+        for (const auto& op : spec.ops)
+          if (nova_stage::UsesLayer(op))
+            layers.insert(nova_stage::LayerName(op.args[0]));
+        for (const auto& layer : layers)
+          if (!referenced.count(layer))
+            errors.push_back(u8"stage.novafx 的图片未在 skin.yaml 中引用：" + layer);
+      }
+#else
+      errors.push_back(u8"当前校验器不支持 stage.novafx");
+#endif
+    }
     return referenced;
   }
 
@@ -2082,6 +2117,8 @@ struct Check {
     auto sit = files.find("skin.yaml");
     if (sit != files.end())
       referenced = check_skin(sit->second, files);
+    else if (files.count("stage.novafx"))
+      errors.push_back(u8"stage.novafx 需要同包的 skin.yaml");
 
     for (const auto& kv : files) {
       if (is_png_name(kv.first) && kv.first != "preview.png" &&
@@ -2988,6 +3025,12 @@ inline Folder read_folder(const fs::path& dir) {
                            u8"：插件里只能有普通文件，不能有文件夹或链接");
       continue;
     }
+#ifdef NOVA_STAGE_VERSION
+    if (name == "stage.novafx" && fs::file_size(e.second, sec) > nova_stage::kMaxBytes) {
+      out.errors.push_back(u8"stage.novafx 读取失败或超过 16 KiB");
+      continue;
+    }
+#endif
     const std::string ext = lower(path_extension(name));
     if (name == "model.gguf" || font_only_extensions().count(ext) ||
         voice_only_extensions().count(ext)) {
@@ -3038,7 +3081,8 @@ inline Plugin make_plugin_from_manifest(
     if (items != m.maps.end()) {
       p.has_static_skin = items->second.count("skin.yaml") != 0;
       p.has_focus_decoration = items->second.count("focus.novafx") != 0;
-      p.has_motion = items->second.count("motion.novafx") != 0 || p.has_focus_decoration;
+      p.has_motion = items->second.count("motion.novafx") != 0 ||
+                     items->second.count("stage.novafx") != 0 || p.has_focus_decoration;
       auto preview = items->second.find("preview.png");
       if (preview != items->second.end())
         p.preview_sha256 = lower(preview->second);
@@ -3201,7 +3245,7 @@ inline std::string folder_stamp(const fs::path& dir) {
 // 跳过数百 MB 模型重复 SHA-256。文件大小/修改时间/增删或 Nova 版本变化即失效。
 // Include the validator revision: distinct betas can share a numeric version.
 inline std::string scan_contract_version() {
-  return std::string(resolve_nova_version(kRawNovaVersion)) + ":annotations-v1";
+  return std::string(resolve_nova_version(kRawNovaVersion)) + ":annotations-v1:stage-v1";
 }
 
 inline std::map<std::string, std::string> load_disk_scan_cache(

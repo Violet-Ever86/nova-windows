@@ -290,6 +290,7 @@ void WeaselPanel::_ApplyServerSnapshot(const ServerUiSnapshot& snap) {
     m_inputPos.bottom += 6;
   }
   if (snap.is_notification) {
+    m_nova.ResetTyping();
     Refresh();
     if (snap.timeout_ms > 0)
       ShowWithTimeout(snap.timeout_ms);
@@ -300,6 +301,8 @@ void WeaselPanel::_ApplyServerSnapshot(const ServerUiSnapshot& snap) {
       ::KillTimer(m_hWnd, AUTOHIDE_TIMER);
       m_autoHideTimer = 0;
     }
+    if (snap.typing_epoch && m_status.composing && m_ctx.nova.on)
+      m_nova.SyncTyping(snap.typing_epoch, snap.typing_count);
     Refresh();
     ShowWindow(SW_SHOWNA);
     if (m_in_server && !m_preview_mode) {
@@ -388,6 +391,7 @@ void WeaselPanel::ShowWindow(int nCmdShow) {
   if (nCmdShow == SW_HIDE) {
     _ScheduleMotion(0);
     m_nova.ResetMotion();
+    m_nova.ResetTyping();
     m_nova_pressed = -1;
     if (!m_status.composing && m_nova_active) {
       // A server panel hides between words. Discard the previous input

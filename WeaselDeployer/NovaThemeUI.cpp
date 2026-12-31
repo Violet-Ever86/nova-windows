@@ -195,7 +195,7 @@ std::vector<Entry> list_themes() {
     e.label = e.name;
     if (counts[e.name] > 1) {
       if (!e.plugin_path.empty())
-        e.label += e.motion ? L" · 动态皮肤" : e.static_skin ? L" · 静态皮肤" : L" · 基础主题";
+        e.label += e.motion ? L" · 动效皮肤" : e.static_skin ? L" · 静态皮肤" : L" · 基础主题";
       e.label += L"  (" + e.id + L")";
     }
   }

@@ -7,11 +7,13 @@ set "ui=%~dp0..\nova-ui"
 if not "%~1"=="" set "out=%~f1"
 if not "%~2"=="" set "ui=%~f2"
 if not exist "%ui%\src\fx.cc" exit /b 1
+if not exist "%ui%\src\skin_plan.cc" exit /b 1
+if not exist "%ui%\include\nova_stage.h" exit /b 1
 if not exist "%out%" mkdir "%out%"
 if not exist "%out%\obj\motion" mkdir "%out%\obj\motion"
 pushd "%out%\obj\motion" || exit /b 1
 cl.exe /nologo /std:c++17 /utf-8 /W4 /EHsc /permissive- /MT /O2 /DNOMINMAX /DWIN32_LEAN_AND_MEAN /DUNICODE /D_UNICODE ^
-  /I"%~dp0..\include" /I"%ui%\include" /LD "%~dp0Renderer.cpp" "%ui%\src\fx.cc" ^
+  /I"%~dp0..\include" /I"%ui%\include" /LD "%~dp0Renderer.cpp" "%ui%\src\fx.cc" "%ui%\src\skin_plan.cc" ^
   /Fe:"%out%\NovaMotionRenderer.dll" /link /IMPLIB:NovaMotionRenderer.lib /MACHINE:X64 /OPT:REF /OPT:ICF
 set "status=%errorlevel%"
 popd

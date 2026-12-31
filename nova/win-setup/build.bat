@@ -17,7 +17,7 @@ set "BOOST_ROOT=%R%\deps\boost_%BOOST_VER%"
 set "LR=%R%\src\librime"
 set "W=%R%\nova-windows"
 set "M=%R%\nova-macos"
-for %%f in ("%W%\NovaSkinRenderer\build.cmd" "%W%\NovaMotionRenderer\build.cmd" "%M%\nova-ui\src\fx.cc" "%M%\nova-ui\include\nova_fx.h" "%M%\nova-ui\include\nova_skin.h" "%M%\nova-ui\src\skin_plan.cc") do (
+for %%f in ("%W%\NovaSkinRenderer\build.cmd" "%W%\NovaMotionRenderer\build.cmd" "%M%\nova-ui\src\fx.cc" "%M%\nova-ui\include\nova_fx.h" "%M%\nova-ui\include\nova_stage.h" "%M%\nova-ui\include\nova_skin.h" "%M%\nova-ui\src\skin_plan.cc") do (
   if not exist "%%~f" (
     echo [build] Missing skin renderer source: %%~f
     exit /b 1

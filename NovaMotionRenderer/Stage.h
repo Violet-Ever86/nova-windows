@@ -1,0 +1,579 @@
+#pragma once
+// v2-pre. Data-only scene playback for the optional motion component.
+// Positions are logical pixels relative to the top inset of the static frame.
+#include "Api.h"
+#include "../NovaSkinRenderer/Bitmap.h"
+#include <NovaPlugins.h>
+#include <nova_stage.h>
+#include <nova_skin.h>
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <memory>
+#include <vector>
+
+namespace nova_motion::stage {
+namespace np = nova_plugins;
+using Microsoft::WRL::ComPtr;
+using Tick = ULONGLONG;
+using D2D1::ColorF;
+using D2D1::Point2F;
+using D2D1::RectF;
+using Params = std::vector<int>;
+constexpr float tau = 6.28318530718f;
+inline float Clamp(float x) {
+  return (std::clamp)(x, 0.f, 1.f);
+}
+inline float Ease(float x) {
+  x = Clamp(x);
+  return x * x * (3.f - 2.f * x);
+}
+inline float Rand(unsigned n) {
+  n ^= n >> 16;
+  n *= 0x7feb352du;
+  n ^= n >> 15;
+  n *= 0x846ca68bu;
+  n ^= n >> 16;
+  return (n & 65535u) / 65536.f;
+}
+inline float Age(Tick now, Tick t) {
+  return now >= t ? float(now - t) * .001f : 0.f;
+}
+
+// Once-only thresholds and bounded, sliding-window emission. Absolute input
+// sequences survive skipped frames, coalesced layout snapshots and repeats.
+struct Timeline {
+  struct Spawn {
+    Tick at;
+    unsigned id;
+  };
+  Tick session = 0, last = 0;
+  unsigned count = 0, issued = 0;
+  std::array<Spawn, 256> spawns{};
+  std::array<Tick, nova_stage::kMaxOps> marks{};
+  void Update(const nova_stage::Spec& spec, const Input& input) {
+    if (session != input.session) {
+      *this = {};
+      session = input.session;
+    }
+    if (input.sequence <= count)
+      return;
+    last = input.last_ms;
+    for (size_t i = 0; i < spec.ops.size(); i++) {
+      const auto& op = spec.ops[i];
+      const auto& a = op.args;
+      if (op.name == "gather" && count < unsigned(a[6]) &&
+          input.sequence >= unsigned(a[6]))
+        marks[i] = last;
+      if (op.name != "emit" || !a[4])
+        continue;
+      const unsigned budget = unsigned(a[5] - a[3]);
+      for (unsigned j = 0; j < (std::min)(input.sequence - count, budget);
+           j++) {
+        if (issued >= budget &&
+            last - spawns[(issued - budget) % spawns.size()].at < 1000)
+          break;
+        spawns[issued % spawns.size()] = {last, count + j + 1};
+        ++issued;
+      }
+    }
+    count = input.sequence;
+  }
+};
+
+struct PaintTools {
+  ID2D1RenderTarget* t;
+  ID2D1SolidColorBrush* b;
+  ID2D1Bitmap* flare;
+  void color(UINT c, float a) { b->SetColor(ColorF(c, Clamp(a))); }
+  void line(float x, float y, float xx, float yy, float sw, UINT c, float a) {
+    color(c, a);
+    t->DrawLine(Point2F(x, y), Point2F(xx, yy), b, sw);
+  }
+  void box(float x, float y, float w, float h, UINT c, float a) {
+    color(c, a);
+    t->FillRectangle(RectF(x, y, x + w, y + h), b);
+  }
+  void glow(float x, float y, float w, float h, int tone, float a) {
+    const float x0 = 64.f * tone;
+    t->DrawBitmap(flare, RectF(x - w, y - h, x + w, y + h), Clamp(a),
+                  D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                  RectF(x0, 0, x0 + 64, 64));
+  }
+  void sparkle(float x, float y, float r, UINT c, float a) {
+    line(x - r, y, x + r, y, .55f, c, a);
+    line(x, y - 1.36f * r, x, y + 1.36f * r, .6f, c, a);
+    box(x - .38f, y - .38f, .76f, .76f, 0xfffdea, a);
+  }
+};
+
+class Scene {
+  static constexpr unsigned N = NOVA_SKIN_MAX_DECORATIONS;
+  nova_stage::Spec spec;
+  Timeline time;
+  std::array<nova_bitmap::Image, N> images{};
+  std::array<ComPtr<ID2D1Bitmap>, N + 1> maps;
+  ComPtr<ID2D1LinearGradientBrush> gradient;
+  ComPtr<ID2D1RenderTarget> cached;
+  struct Point {
+    float x, y;
+    UINT tint;
+  };
+  std::array<std::vector<Point>, nova_stage::kMaxOps> scatter;
+
+  void Sample(size_t index, const Params& a) {
+    const auto& im = images[a[0] - 1];
+    auto& points = scatter[index];
+    const unsigned total = unsigned(a[8]);
+    points.reserve(total);
+    for (unsigned j = 0; j < total * 24 && points.size() < total; j++) {
+      float u = Rand(j * 2 + 731), v = Rand(j * 2 + 732);
+      unsigned x = unsigned(im.width * u), y = unsigned(im.height * v);
+      const auto* p = im.pixels.data() + 4 * (y * im.width + x);
+      if (p[3] < 96)
+        continue;
+      UINT tint = 0;
+      for (int k = 0; k < 3; k++)
+        tint |= UINT(96 + 159 * p[k] / p[3]) << (8 * k);
+      points.push_back({u, v, tint});
+    }
+  }
+  using Hashes = std::map<std::string, std::string>;
+  bool Read(IWICImagingFactory* factory,
+            const std::filesystem::path& dir,
+            const Hashes& hashes) {
+    std::string data;
+    auto read = [&](const std::string& file, size_t limit) {
+      auto it = hashes.find(file);
+      return it != hashes.end() &&
+             nova_bitmap::ReadFileBytes(dir / file, limit, data) &&
+             np::lower(it->second) == np::sha256(data);
+    };
+    if (!read("stage.novafx", nova_stage::kMaxBytes) ||
+        !nova_stage::Parse(data, spec) ||
+        !read("skin.yaml", NOVA_SKIN_MAX_BYTES) || !np::valid_utf8(data))
+      return false;
+    std::unique_ptr<NovaSkinSpec, decltype(&nova_skin_spec_free)> skin(
+        nova_skin_spec_parse(data.c_str(), nullptr, 0), nova_skin_spec_free);
+    if (!skin || nova_skin_spec_frame_padding(skin.get()).top < spec.height)
+      return false;
+    std::set<std::string> references;
+    for (int i = 0; i < nova_skin_spec_image_count(skin.get()); ++i)
+      references.emplace(nova_skin_spec_image_name(skin.get(), i));
+    size_t remaining = NOVA_SKIN_MAX_TOTAL_PIXELS, bytes = 8 * 1024 * 1024;
+    for (size_t index = 0; index < spec.ops.size(); ++index) {
+      auto& op = spec.ops[index];
+      if (!nova_stage::UsesLayer(op))
+        continue;
+      const int id = op.args[0];
+      auto& im = images[id - 1];
+      if (!im.width) {
+        const auto file = nova_stage::LayerName(id);
+        if (!references.count(file) || !read(file, bytes) ||
+            !nova_bitmap::Decode(factory, data, im, NOVA_SKIN_MAX_EDGE,
+                                 remaining))
+          return false;
+        bytes -= data.size();
+      }
+      if (op.name == "gather")
+        Sample(index, op.args);
+    }
+    return true;
+  }
+  bool Bind(ID2D1RenderTarget* rt) {
+    if (cached.Get() == rt)
+      return true;
+    const auto props =
+        D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,
+                                                 D2D1_ALPHA_MODE_PREMULTIPLIED),
+                               96, 96);
+    std::array<ComPtr<ID2D1Bitmap>, N + 1> fresh;
+    for (int i = 0; i < N; ++i) {
+      const auto& im = images[i];
+      if (!im.width)
+        continue;
+      if (FAILED(rt->CreateBitmap(D2D1::SizeU(im.width, im.height),
+                                  im.pixels.data(), im.width * 4, props,
+                                  &fresh[i])))
+        return false;
+    }
+    // Cache radial falloff once per render target, including a transparent
+    // edge.
+    constexpr int stride = 64 * 3;
+    std::array<BYTE, 64 * stride * 4> pixels{};
+    constexpr UINT colors[] = {0xff873e, 0x68ebff, 0xff78bc};
+    for (int y = 0; y < 64; y++)
+      for (int x = 0; x < stride; x++) {
+        const float u = (x % 64 - 31.5f) / 31.5f, v = (y - 31.5f) / 31.5f;
+        const float f = Clamp(1 - sqrtf(u * u + v * v)), alpha = f * f;
+        auto p = pixels.data() + (y * stride + x) * 4;
+        for (int c = 0; c < 3; c++)
+          p[c] = BYTE(((colors[x / 64] >> (8 * c)) & 255) * alpha);
+        p[3] = BYTE(255 * alpha);
+      }
+    if (FAILED(rt->CreateBitmap(D2D1::SizeU(stride, 64), pixels.data(),
+                                stride * 4, props, &fresh[N])))
+      return false;
+    constexpr UINT tints[] = {0xffe5af, 0xff90c4, 0xcd9aff, 0x85faff, 0xffdf9a};
+    D2D1_GRADIENT_STOP stops[5];
+    for (int i = 0; i < 5; i++)
+      stops[i] = {i * .25f, ColorF(tints[i])};
+    ComPtr<ID2D1GradientStopCollection> palette;
+    ComPtr<ID2D1LinearGradientBrush> next;
+    if (FAILED(rt->CreateGradientStopCollection(stops, 5, &palette)) ||
+        FAILED(rt->CreateLinearGradientBrush(
+            D2D1::LinearGradientBrushProperties(Point2F(0, 0), Point2F(1, 0)),
+            palette.Get(), &next)))
+      return false;
+    gradient = next;
+    maps.swap(fresh);
+    cached = rt;
+    return true;
+  }
+
+  // Evaluate in logical pixels. The two end tangents stay horizontal. Widening
+  // adds new crests rather than stretching or repeating the middle section.
+  static float Wave(float x, float span, float sec, const Params& args) {
+    const float d = x - args[4] * sec;
+    const float a = Ease(x / 19) * Ease((span - x) / 19);
+    return args[2] + args[3] * (a / 6.75f) *
+                         (2.f * sinf(.102f * d) +
+                          1.5f * sinf(.211f * d + .4f * sinf(d * .19f)) +
+                          3.25f * sinf(.307f * d) *
+                              powf(.5f + .5f * cosf(.111f * d + sec), 5.f));
+  }
+  void Signal(PaintTools p, float w, float sec, const Params& args) {
+    const float start = float(args[0]), span = w - start - args[1],
+                baseline = float(args[2]);
+    if (span <= 0)
+      return;
+    const int pieces = (std::min)(4096, int(ceilf(span / .88f)));
+    ComPtr<ID2D1Factory> factory;
+    ComPtr<ID2D1PathGeometry> path;
+    ComPtr<ID2D1GeometrySink> sink;
+    p.t->GetFactory(&factory);
+    if (!factory || FAILED(factory->CreatePathGeometry(&path)) ||
+        FAILED(path->Open(&sink)))
+      return;
+    sink->BeginFigure(Point2F(start, baseline), D2D1_FIGURE_BEGIN_HOLLOW);
+    for (int j = 1; j <= pieces; j++) {
+      const float x = float(j) / pieces * span;
+      sink->AddLine(Point2F(start + x, Wave(x, span, sec, args)));
+    }
+    sink->EndFigure(D2D1_FIGURE_END_OPEN);
+    if (FAILED(sink->Close()))
+      return;
+    gradient->SetStartPoint(Point2F(start, baseline));
+    gradient->SetEndPoint(Point2F(start + span, baseline));
+    gradient->SetOpacity(.08f);
+    p.t->DrawGeometry(path.Get(), gradient.Get(), 5.8f);
+    gradient->SetOpacity(.16f);
+    p.t->DrawGeometry(path.Get(), gradient.Get(), 2.7f);
+    gradient->SetOpacity(.99f);
+    p.t->DrawGeometry(path.Get(), gradient.Get(), .97f);
+    for (int j = 0; j < 3; j++) {
+      float x = fmodf(sec * args[4] + span * j / 3, span);
+      float y = Wave(x, span, sec, args);
+      p.glow(start + x, y, 6, 4, j, .78f);
+      p.sparkle(start + x, y, 1.12f, 0xfffad7, .94f);
+    }
+    for (float x : {start, start + span}) {
+      p.glow(x, baseline, 7, 6, 0, .67f);
+      p.sparkle(x, baseline, 1.5f, 0xffebae, 1);
+    }
+  }
+
+  float Attenuation(float x, float y) const {
+    float alpha = 1;
+    for (auto& op : spec.ops) {
+      if (op.name != "pulse")
+        continue;
+      auto& a = op.args;
+      alpha *= .18f + .82f * Ease((hypotf(x - a[0], y - a[1]) - a[2] * .84f) /
+                                  (a[2] * .5f));
+    }
+    return alpha;
+  }
+  void Particle(PaintTools p,
+                const Params& a,
+                float w,
+                unsigned seed,
+                float age,
+                bool key) const {
+    const float origin = float(a[2]), span = w - a[0] - a[1];
+    const float speed = a[6] * (.8f + .4f * Rand(seed + 1));
+    const float y = origin - age * speed;
+    if (y <= 0 || age < 0 || span <= 0)
+      return;
+    const float q = Rand(seed), phi = q * tau;
+    const float x =
+        a[0] + span * Rand(seed + 2) + 2.8f * sinf(age * 1.5f + phi);
+    const float r =
+        (1.25f + 1.15f * q + (key ? .45f : 0)) * (.58f + .42f * y / origin);
+    const float opacity =
+        Ease(age * 6 + .18f) * Ease(y / 12) * Attenuation(x, y) * Ease(8 - age);
+    const float k = .87f + .13f * sinf(7.f * age + phi);
+    p.glow(x, y, r * 6, r * 6, 0, .52f * opacity * k);
+    p.glow(x, y, r * 3, r * 3, 0, .83f * opacity);
+    p.color(key ? 0xff745b : 0xf19243, opacity);
+    p.t->FillRoundedRectangle(
+        D2D1::RoundedRect(RectF(x - r, y - 1.31f * r, x + r, y + r), r * .36f,
+                          r * .36f),
+        p.b);
+    p.box(x - r * .85f, y - r * .45f, 1.7f * r, 1.48f * r, 0xffc65b,
+          .9f * opacity);
+    p.box(x - r * .68f, y + .33f * r, 1.36f * r, r * .74f, 0xfff3b2,
+          opacity * k);
+    p.glow(x, y + r, 1.9f * r, 2 * r, 0, opacity * .49f);
+    if (age < 1.2f)
+      p.glow(x, origin, 10, 2, 0, (1 - age / 1.2f) * .7f);
+    if (key && age < .73f)
+      p.sparkle(x, y + r, 2, 0xfff3cd, (1 - age / .73f));
+  }
+
+  void Emit(PaintTools p,
+            const Params& a,
+            float w,
+            Tick elapsed,
+            Tick now) const {
+    const int rate = a[3];
+    const unsigned seed = unsigned(time.session) * 277u;
+    if (rate > 0) {
+      // Include the preceding eight seconds on first paint so a continuous
+      // emitter can start populated without a visible startup burst.
+      const auto t = static_cast<long long>(elapsed % 86400000);
+      const auto flight = t * rate / 1000;
+      for (auto i = flight - rate * 8; i <= flight; ++i) {
+        const auto birth = (i * 1000 + (i > 0 ? rate - 1 : 0)) / rate;
+        Particle(p, a, w, unsigned(i) * 71u + seed, float(t - birth) * .001f,
+                 false);
+      }
+    }
+    for (auto& key : time.spawns)
+      if (key.id && key.at <= now && now - key.at < 8000)
+        Particle(p, a, w, 673u * key.id + seed, Age(now, key.at), true);
+  }
+
+  static void Meter(PaintTools p,
+                    const Params& a,
+                    float w,
+                    unsigned n,
+                    float pulse) {
+    const float center = w * .5f + a[0], y = float(a[1]), width = float(a[2]),
+                h = float(a[3]);
+    const unsigned steps = unsigned(a[4]);
+    const float step = width / steps, start = center - width * .5f,
+                mid = y + h * .5f;
+    p.box(start, y, width, h, 0x0e102b, 1);
+    for (unsigned i = 0; i < steps; i++) {
+      const float u = float(i) / steps, x = start + i * step;
+      const int tone = u < .31f ? 1 : u < .68f ? 2 : 0;
+      const UINT shade = tone == 1 ? 0x86f8ff : tone == 2 ? 0xffa4cf : 0xffdf86;
+      if (i < n)
+        p.glow(x + .5f * step, mid, step * 1.8f, h, tone, .56f);
+      p.box(x, y + h * .04f, step * .89f, h * .9f, i < n ? shade : 0x72759a, 1);
+      if (i < n)
+        p.box(x + .05f * step, y + h * .7f, .78f * step, h * .18f, 0xfff8db,
+              .86f);
+      if (i + 1 == n && pulse > 0) {
+        p.glow(x + .5f * step, y + h * .26f, 9, 10, 0, .84f * pulse);
+        p.sparkle(x + .5f * step, y - 5 * (1 - pulse), 2.1f, 0xffffe7, pulse);
+      }
+    }
+    if (a[5]) {
+      for (unsigned i = 1; i < steps; i++)
+        if (i % 7 != 0 && i % 7 != 3)
+          p.box(start + step * (i - .31f), y, step * .54f, h * .56f, 0x101032,
+                1);
+      for (float sign : {-1.f, 1.f}) {
+        float x = center + sign * (width * .5f + 5);
+        p.sparkle(x, mid, 1.9f, 0xffdda4, .95f);
+        p.line(x + 2 * sign, mid, x + 23 * sign, mid, .55f, 0xf9c990, .84f);
+      }
+    }
+  }
+  static void Pulse(PaintTools p,
+                    const Params& a,
+                    unsigned sequence,
+                    float age) {
+    const float strength = 1 - Ease(age * 1000 / a[3]);
+    if (!sequence || strength <= 0)
+      return;
+    const int segments = (std::clamp)(a[2] * 3, 18, 156);
+    for (int j = 0; j < segments; j++) {
+      const float t = j * tau / segments, co = cosf(t), si = sinf(t);
+      const float r = a[2] * (1 + .18f * (1 - strength));
+      const float h =
+          .8f +
+          a[2] * .216f * powf(sinf(t * 11 + float(sequence) + strength * 3), 2);
+      p.line(a[0] + r * co, a[1] + r * si, a[0] + (r + h) * co,
+             a[1] + (r + h) * si, .93f, j % 3 ? 0xffe9a7 : 0x9dfaff, strength);
+    }
+  }
+  void Field(PaintTools p,
+             const Params& a,
+             float w,
+             float sec,
+             bool ripple) const {
+    const float span = w - a[0] - a[1];
+    if (span <= 0)
+      return;
+    for (int i = 0; i < a[4]; i++) {
+      const float x = a[0] + Rand(3 * i + 137) * span,
+                  y = a[2] + Rand(3 * i + 138) * a[3];
+      const float v = Rand(3 * i + 139);
+      const float light = .5f + .5f * sinf(sec * (2.7f + v * 1.65f) + i * 16.f);
+      if (ripple)
+        p.box(x + 1.5f * sinf(sec * 1.22f + i), y, 1.1f + v * light * 4, .51f,
+              i % 3 ? 0xffdaae : 0xbacbff, .68f * light * light * light);
+      else
+        p.sparkle(x, y, .33f + .87f * light, i % 2 ? 0xffdb99 : 0x92eaff,
+                  .85f * light * light * Attenuation(x, y));
+    }
+  }
+
+  void Sprite(PaintTools p, float width, size_t index, float sec, Tick now) {
+    const auto& op = spec.ops[index];
+    const auto& a = op.args;
+    const float w = float(a[4]), h = float(a[5]);
+    const float left = a[2] + (a[1] == 1   ? .5f * (width - w)
+                               : a[1] == 2 ? width - w
+                                           : 0.f);
+    const float top = float(a[3]);
+    auto* map = maps[a[0] - 1].Get();
+    const auto rect = RectF(left, top, left + w, top + h);
+    if (op.name == "image") {
+      if (a[1] != 3) {
+        p.t->DrawBitmap(map, rect);
+        return;
+      }
+      for (int i = 0; i < NOVA_SKIN_MAX_REPEAT; i++) {
+        const float x = left + w * i;
+        if (x >= width)
+          break;
+        p.t->DrawBitmap(map, RectF(x, top, x + w, top + h));
+      }
+      return;
+    }
+    if (op.name == "blink") {
+      const float period = a[6] * .001f, duration = a[7] * .001f;
+      const float t = fmodf(sec, period) - (period - duration) * .62f;
+      if (t > 0 && t < duration) {
+        const float fade = duration * .14f;
+        p.t->DrawBitmap(map, rect,
+                        Ease(t / fade) * Ease((duration - t) / fade));
+      }
+      return;
+    }
+    if (time.count < unsigned(a[6]))
+      return;
+    const float age = Age(now, time.marks[index]) * 1000.f / a[7];
+    const float center = left + w * .5f;
+    const auto& points = scatter[index];
+    const float opacity = Ease((age - .26f) / .65f);
+    if (opacity > 0) {
+      p.glow(center, top + h * .5f, w * .45f, h * .5f, 2, .45f * opacity);
+      p.t->DrawBitmap(map, rect, opacity);
+    }
+    if (age < 1.25f) {
+      for (unsigned j = 0; j < points.size(); ++j) {
+        const auto& pt = points[j];
+        const float t =
+            (age - .31f * Rand(j * 3 + 1)) / (.44f + .31f * Rand(j * 3 + 2));
+        if (t <= 0 || t >= 1.2f)
+          continue;
+        const float u = Ease(t), v = 1 - u, m = sinf(u * tau * .5f),
+                    r = Rand(3 * j + 3);
+        const float x = (left + pt.x * w) * u +
+                        (center + (r - .5f) * w * 1.16f) * v +
+                        .08f * w * m * sinf(r * 9 + u * 5);
+        const float y = spec.height * (.85f - .23f * r) * v +
+                        u * (top + pt.y * h) -
+                        h * m * (.15f + .1f * cosf(7 * r));
+        const float alpha = Ease(t * 6) * (1 - Ease((t - .83f) * 2.7f));
+        if (j % 13 == 0)
+          p.glow(x, y, 2.5f, 2.5f, j % 3, .62f * alpha);
+        p.box(x, y, .52f + .7f * r, .52f + .7f * r, pt.tint, alpha);
+      }
+    }
+    for (unsigned j = 0; j < points.size(); j += 7) {
+      const auto& pt = points[j];
+      const float light = .5f + .5f * sinf(2.9f * sec + float(j));
+      if (pt.y > .26f && pt.y < .64f && fabsf(pt.x - .5f) < .31f)
+        continue;
+      p.sparkle(left + w * pt.x, top + h * pt.y, .35f + light * .82f, pt.tint,
+                light * opacity);
+    }
+  }
+
+ public:
+  static std::unique_ptr<Scene> Open(IWICImagingFactory* factory,
+                                     const std::filesystem::path& dir,
+                                     const Hashes& hashes) noexcept {
+    try {
+      if (!hashes.count("stage.novafx"))
+        return {};
+      auto s = std::make_unique<Scene>();
+      if (s->Read(factory, dir, hashes))
+        return s;
+    } catch (...) {
+    }
+    return {};
+  }
+  UINT Height() const { return UINT(spec.height); }
+  void Reset() { time = {}; }
+  bool Paint(ID2D1RenderTarget* rt,
+             const D2D1_RECT_F& frame,
+             const Input& input,
+             Tick now,
+             UINT& delay) {
+    const float w = frame.right - frame.left;
+    if (!input.session || !(w > 0 && w <= 16384 && frame.top + Height() <= 0) ||
+        !Bind(rt))
+      return false;
+    ComPtr<ID2D1SolidColorBrush> brush;
+    if (FAILED(rt->CreateSolidColorBrush(ColorF(0xffffff), &brush)))
+      return false;
+    PaintTools p{rt, brush.Get(), maps[N].Get()};
+    time.Update(spec, input);
+    const auto elapsed = now >= input.first_ms ? now - input.first_ms : 0;
+    const float sec = float(elapsed % 3600000) * .001f;
+    const float age = Age(now, time.last);
+    bool running = false;
+    D2D1_MATRIX_3X2_F save;
+    rt->GetTransform(&save);
+    rt->SetTransform(D2D1::Matrix3x2F::Translation(frame.left, frame.top) *
+                     save);
+    rt->PushAxisAlignedClip(RectF(0, 0, w, float(Height())),
+                            D2D1_ANTIALIAS_MODE_ALIASED);
+    for (size_t i = 0; i < spec.ops.size(); i++) {
+      const auto& op = spec.ops[i];
+      const auto& a = op.args;
+      if (nova_stage::UsesLayer(op)) {
+        Sprite(p, w, i, sec, now);
+        running |= op.name == "blink" ||
+                   (op.name == "gather" && time.count >= unsigned(a[6]));
+      } else if (op.name == "pulse") {
+        Pulse(p, a, time.count, age);
+        running |= time.count && age * 1000 < a[3];
+      } else if (op.name == "meter") {
+        Meter(p, a, w, time.count, time.count ? 1 - Ease(age / .51f) : 0);
+        running |= time.count && age < .51f;
+      } else if (op.name == "emit") {
+        Emit(p, a, w, elapsed, now);
+        running |= a[3] || (time.issued && age < 8);
+      } else if (op.name == "wave") {
+        Signal(p, w, sec, a);
+        running = true;
+      } else {
+        Field(p, a, w, sec, op.name == "ripple");
+        running = true;
+      }
+    }
+    rt->PopAxisAlignedClip();
+    rt->SetTransform(save);
+    delay = running ? 50 : 0;
+    return true;
+  }
+};
+}  // namespace nova_motion::stage

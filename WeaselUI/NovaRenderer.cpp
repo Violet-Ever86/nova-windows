@@ -79,6 +79,8 @@ NovaUIStyle UIStyleOf(const NovaRenderer::Style& style) {
 // A window can be destroyed during DLL detach. As with D2D, defer resource
 // release to the next safe entry on this rendering thread in that case.
 struct SkinInstance {
+  const nova_motion::StageApi* stage_api = nullptr;
+  UINT stage_height = 0;
   HMODULE module = nullptr;
   const nova_skin::Api* api = nullptr;
   void* handle = nullptr;
@@ -94,6 +96,8 @@ struct SkinInstance {
     if (motion)
       motion_api->close(motion);
     motion = nullptr;
+    stage_api = nullptr;
+    stage_height = 0;
   }
 
   ~SkinInstance() {
@@ -147,7 +151,8 @@ SkinPtr OpenSkin(const std::filesystem::path& theme) {
   const auto dir = theme.parent_path();
   const bool images = IsRegularFile(dir / L"skin.yaml");
   const bool focus = IsRegularFile(dir / L"focus.novafx");
-  const bool effects = focus || IsRegularFile(dir / L"motion.novafx");
+  const bool stage = images && IsRegularFile(dir / L"stage.novafx");
+  const bool effects = stage || focus || IsRegularFile(dir / L"motion.novafx");
   if (!images && !effects)
     return {};
   // Never search the hosting application, working directory or skin package.
@@ -194,6 +199,18 @@ SkinPtr OpenSkin(const std::filesystem::path& theme) {
   }
   if (!skin->handle && !skin->motion)
     return {};
+  if (stage && skin->handle && skin->motion) {
+    auto get = reinterpret_cast<nova_motion::GetStageApi>(
+        GetProcAddress(skin->motion_module, "NovaMotionGetStageApi"));
+    const auto* api = get ? get(nova_motion::kStageVersion) : nullptr;
+    if (api && api->paint && api->height && api->reset) {
+      UINT height = api->height(skin->motion);
+      if (height && height <= 512) {
+        skin->stage_api = api;
+        skin->stage_height = height;
+      }
+    }
+  }
   return skin;
 #endif
 }
@@ -322,6 +339,7 @@ struct NovaRenderer::Impl {
   nova_skin::Layout decoration{};
   ULONGLONG started = 0, activity = 0;
   UINT motion_delay = 0;
+  nova_motion::Input input{};
   NovaUIStyle ui{};
   std::wstring face, latin, mono;
   std::map<std::pair<int, int>, ComPtr<IDWriteTextFormat>> formats;
@@ -487,6 +505,23 @@ bool NovaRenderer::has_motion() const {
 
 void NovaRenderer::MotionActivity(ULONGLONG now) {
   impl_->activity = now;
+}
+
+void NovaRenderer::SyncTyping(ULONGLONG epoch, unsigned count, ULONGLONG now) {
+  auto& input = impl_->input;
+  if (epoch != input.session)
+    input = {epoch, now, now, 0};
+  if (count > input.sequence) {
+    input.sequence = count;
+    input.last_ms = now;
+  }
+}
+
+void NovaRenderer::ResetTyping() {
+  impl_->input = {};
+  auto& skin = impl_->skin;
+  if (skin && skin->stage_api)
+    skin->stage_api->reset(skin->motion);
 }
 
 void NovaRenderer::ResetMotion() {
@@ -736,9 +771,17 @@ bool NovaRenderer::BuildContent(IDWriteFactory* dwrite,
     if (d.skin->motion) {
       nova_skin::Insets motion{};
       if (d.regions && d.skin->motion_api->arrange(d.skin->motion, d.regions, &motion)) {
+        // Use the full inner frame for a staged background, without changing
+        // the actual layout or input targets.
+        NovaUIRegions targets = *d.regions;
+        if (images && d.skin->stage_api) {
+          const auto& frame = d.decoration.frame;
+          targets.main_row_rect.x = frame.left + 2;
+          targets.main_row_rect.width = frame.right - frame.left - 4;
+        }
         d.skin->list_motion =
             d.skin->target_api && d.skin->target_api->select(
-                d.skin->motion, d.regions, nova_ui_layout_current_rect(d.layout));
+                d.skin->motion, &targets, nova_ui_layout_current_rect(d.layout));
         auto& e = d.decoration.extra;
         e.left = (std::max)(e.left, motion.left);
         e.right = (std::max)(e.right, motion.right);
@@ -998,8 +1041,25 @@ bool NovaRenderer::Paint(ID2D1RenderTarget* rt, float scale, int hover,
         brush.Get(), D2D1_DRAW_TEXT_OPTIONS_NONE);
   }
 
-  if (has_skin && skin_ok)
+  if (has_skin && skin_ok) {
+    const auto& frame = d.decoration.frame;
+    const float inset = frame.top + d.skin->stage_height;
+    UINT delay = 0;
+    const bool staged = animate && d.skin->stage_api && d.input.session &&
+        inset <= 0 && d.skin->stage_api->paint(d.skin->motion, rt, &frame,
+                                              &d.input, now, &delay);
+    if (staged) {
+      if (delay && (!d.motion_delay || delay < d.motion_delay))
+        d.motion_delay = delay;
+      // Keep bottom and side decorations. Never draw a fallback a second
+      // time over the stage. Partial loads and reduced motion use the full FG.
+      rt->PushAxisAlignedClip(D2D1::RectF(-float(left_), inset,
+          float(width_ - left_), float(height_ - top_)), D2D1_ANTIALIAS_MODE_ALIASED);
+    }
     skin_ok = !!d.skin->api->paint(d.skin->handle, rt, NOVA_SKIN_Z_PANEL_FG);
+    if (staged)
+      rt->PopAxisAlignedClip();
+  }
 
   rt->SetTransform(base);
   rt->SetDpi(old_dx, old_dy);

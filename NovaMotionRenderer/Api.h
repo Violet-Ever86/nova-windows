@@ -46,4 +46,25 @@ struct TargetApi {
   (void* handle, const NovaUIRegions* regions, const NovaUIRect* current);
 };
 using GetTargetApi = const TargetApi*(WINAPI*)(UINT version);
+
+// v2-pre. Optional extension, leaves every existing v1 entry point intact.
+// The host can coalesce snapshots. An unchanged sequence is a repaint, not
+// another input. Timestamps use the same monotonic clock as the paint pass.
+inline constexpr UINT kStageVersion = 1;
+struct Input {
+  ULONGLONG session;
+  ULONGLONG first_ms;
+  ULONGLONG last_ms;
+  UINT sequence;
+};
+struct StageApi {
+  // Zero means the package has no usable stage. Only the top inset is owned
+  // by this overlay. Returning FALSE paints the entire static foreground.
+  UINT(WINAPI* height)(void* handle);
+  BOOL(WINAPI* paint)(void* handle, ID2D1RenderTarget* target,
+                     const D2D1_RECT_F* frame, const Input* input,
+                     ULONGLONG now, UINT* next_ms);
+  void(WINAPI* reset)(void* handle);
+};
+using GetStageApi = const StageApi*(WINAPI*)(UINT version);
 }  // namespace nova_motion

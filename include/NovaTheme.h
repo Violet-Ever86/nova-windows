@@ -378,16 +378,17 @@ inline ThemePtr load(const std::wstring& id) {
 // 这样换主题、改主题文件、系统换深浅色都不用重启应用。
 struct ThemeStamp {
   fs::file_time_type theme{}, manifest{}, skin{}, component{};
-  fs::file_time_type motion{}, focus{}, motion_component{};
+  fs::file_time_type motion{}, focus{}, stage{}, motion_component{};
   bool has_motion() const {
-    return motion != fs::file_time_type{} || focus != fs::file_time_type{};
+    return motion != fs::file_time_type{} || focus != fs::file_time_type{} ||
+           stage != fs::file_time_type{};
   }
   bool has_artwork() const { return skin != fs::file_time_type{} || has_motion(); }
   DWORD plugins_gen = 0;
   bool operator==(const ThemeStamp& other) const {
     return theme == other.theme && manifest == other.manifest &&
            skin == other.skin && component == other.component &&
-           motion == other.motion && focus == other.focus &&
+           motion == other.motion && focus == other.focus && stage == other.stage &&
            motion_component == other.motion_component &&
            plugins_gen == other.plugins_gen;
   }
@@ -411,6 +412,7 @@ inline ThemeStamp theme_stamp(const fs::path& path) {
     stamp.skin = modified(folder / L"skin.yaml");
     stamp.motion = modified(folder / L"motion.novafx");
     stamp.focus = modified(folder / L"focus.novafx");
+    stamp.stage = modified(folder / L"stage.novafx");
     if (stamp.has_artwork()) {
       // An in-place package update can preserve every ZIP timestamp. Use
       // the plugin store's generation without pulling in the settings UI.

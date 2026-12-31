@@ -86,6 +86,10 @@ class NovaRenderer {
   // Animation is repaint-only. No composition data is needed by the clock.
   bool has_motion() const;
   void MotionActivity(ULONGLONG now = GetTickCount64());
+  // Absolute count, scoped to one visible composition. No text is retained.
+  void SyncTyping(ULONGLONG epoch, unsigned count,
+                  ULONGLONG now = GetTickCount64());
+  void ResetTyping();
   void ResetMotion();
   UINT NextMotionFrame() const;
 

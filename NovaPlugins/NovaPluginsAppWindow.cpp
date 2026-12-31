@@ -2478,7 +2478,7 @@ void draw_list_item(const DRAWITEMSTRUCT* dis) {
       subtitle = ver.empty() ? src : (ver + L" · " + src);
       if (p.type == "theme")
         subtitle =
-            (p.has_motion ? L"动态皮肤 · " : p.has_static_skin ? L"静态皮肤 · " : L"基础主题 · ") + w(p.id);
+            (p.has_motion ? L"动效皮肤 · " : p.has_static_skin ? L"静态皮肤 · " : L"基础主题 · ") + w(p.id);
       if (!p.description.empty())
         subtitle += L" · " + w(p.description);
     } else if (row.kind == ListRow::Kind::kMarket && row.index < g->registry.plugins.size()) {

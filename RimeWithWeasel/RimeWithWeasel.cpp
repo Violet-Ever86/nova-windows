@@ -438,7 +438,13 @@ BOOL RimeWithWeaselHandler::ProcessKeyEvent(KeyEvent keyEvent,
     }
   }
   _Respond(ipc_id, eat);
-  _UpdateUI(ipc_id);
+  const bool typed_letter =
+      handled && !(keyEvent.mask & (ibus::RELEASE_MASK | ibus::CONTROL_MASK |
+                                   ibus::ALT_MASK | ibus::SUPER_MASK |
+                                   ibus::META_MASK | ibus::HYPER_MASK)) &&
+      ((keyEvent.keycode >= 'a' && keyEvent.keycode <= 'z') ||
+       (keyEvent.keycode >= 'A' && keyEvent.keycode <= 'Z'));
+  _UpdateUI(ipc_id, typed_letter);
   _SetActiveSession(ipc_id);
   return (BOOL)handled;
 }
@@ -1494,6 +1500,8 @@ void RimeWithWeaselHandler::_NotifyTray(const UIStyle& style,
 }
 
 void RimeWithWeaselHandler::_HideServerUI(bool reset_pos) {
+  // A subsequent show may replace this hide in the panel's pending snapshot.
+  ++m_typing_epoch;
   if (!m_ui)
     return;
   ServerUiSnapshot snap;
@@ -1627,7 +1635,8 @@ bool RimeWithWeaselHandler::_IsDeployerRunning() {
   return deployer_detected;
 }
 
-void RimeWithWeaselHandler::_UpdateUI(WeaselSessionId ipc_id) {
+void RimeWithWeaselHandler::_UpdateUI(WeaselSessionId ipc_id,
+                                      bool typed_letter) {
   // if m_ui nullptr, _UpdateUI meaningless
   if (!m_ui)
     return;
@@ -1651,10 +1660,28 @@ void RimeWithWeaselHandler::_UpdateUI(WeaselSessionId ipc_id) {
   const bool show_msg =
       !(session_status.oop_ui && weasel_status.composing) &&
       _ShowMessage(weasel_context, weasel_status, session_status.style);
+  if (!weasel_status.composing)
+    session_status.oop_typing_epoch = 0;
   if (!show_msg) {
     if (session_status.oop_ui) {
       if (weasel_status.composing) {
         _GetContext(weasel_context, session_id);
+        if (!session_status.oop_typing_epoch ||
+            session_status.oop_typing_epoch != m_typing_epoch) {
+          session_status.oop_typing_epoch = ++m_typing_epoch;
+          session_status.oop_typing_count = 0;
+          session_status.oop_raw_length = 0;
+        }
+        // Full pinyin is converted to shuangpin in the engine. Use the typed
+        // letters, updating the baseline on deletion without undoing a stroke.
+        const auto& nv = weasel_context.nova;
+        const size_t raw_length = nv.has_raw && !nv.qp_raw.empty()
+                                      ? nv.qp_raw.size()
+                                      : nv.input.size();
+        if (typed_letter && nv.on && !weasel_status.ascii_mode &&
+            raw_length > session_status.oop_raw_length)
+          ++session_status.oop_typing_count;
+        session_status.oop_raw_length = raw_length;
         if (!m_nova_missing_blocks.empty() && !nova::missing_glyph_notified()) {
           bool hit = HasCodepointInMissingBlocks(weasel_context.nova.tree,
                                                  m_nova_missing_blocks);
@@ -1672,6 +1699,8 @@ void RimeWithWeaselHandler::_UpdateUI(WeaselSessionId ipc_id) {
           }
         }
         ServerUiSnapshot snap;
+        snap.typing_epoch = session_status.oop_typing_epoch;
+        snap.typing_count = session_status.oop_typing_count;
         snap.ctx = std::move(weasel_context);
         snap.status = weasel_status;
         snap.style = session_status.style;

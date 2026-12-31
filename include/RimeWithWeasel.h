@@ -41,6 +41,9 @@ struct SessionStatus {
   RECT oop_rc{0, 0, 0, 0};
   std::string oop_pending_commit;
   weasel::ServerUiSnapshot oop_pending_snapshot;
+  ULONGLONG oop_typing_epoch = 0;
+  unsigned oop_typing_count = 0;
+  size_t oop_raw_length = 0;
 };
 typedef std::map<DWORD, SessionStatus> SessionStatusMap;
 typedef DWORD WeaselSessionId;
@@ -109,7 +112,7 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
  private:
   void _Setup();
   bool _IsDeployerRunning();
-  void _UpdateUI(WeaselSessionId ipc_id);
+  void _UpdateUI(WeaselSessionId ipc_id, bool typed_letter = false);
   void _LoadSchemaSpecificSettings(WeaselSessionId ipc_id,
                                    const std::string& schema_id);
   void _LoadAppInlinePreeditSet(WeaselSessionId ipc_id,
@@ -154,6 +157,7 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
   weasel::UI* m_ui;  // reference
   DWORD m_active_session;
   DWORD m_last_session;
+  ULONGLONG m_typing_epoch = 0;
   bool m_disabled;
   std::string m_last_schema_id;
   std::string m_last_app_name;

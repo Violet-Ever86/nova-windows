@@ -42,6 +42,9 @@ struct ServerUiSnapshot {
   bool reset_pos = false;
   bool is_notification = false;
   size_t timeout_ms = 0;
+  // Absolute values survive coalescing across the IPC worker/UI thread handoff.
+  ULONGLONG typing_epoch = 0;
+  unsigned typing_count = 0;
 };
 
 class UIImpl;
