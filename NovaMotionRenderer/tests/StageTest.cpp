@@ -5,6 +5,7 @@
 #include <NovaPlugins.h>
 #include <wincodec.h>
 #include <wrl/client.h>
+#include <cmath>
 #include <cstring>
 #include <iostream>
 #include <memory>
@@ -203,6 +204,60 @@ struct Test {
     CHECK(Visible(Stage(p, 6, 3400, 4000), 64, 9, 96, 33) > 680);
     CHECK(Stage(p, 0, 4100, 4100, 2) == start); // Coalesced hide and show.
     std::cout << "PASS stage only, pulse decay, 3-key threshold, repeat, jump, reset, clip\n";
+  }
+  void Halo() {
+    auto files = minimal;
+    files["stage.novafx"] = "NOVASTAGE 1\nheight 64\nhalo 80 32 19 1400 32 92\n";
+    auto owner = Open(files);
+    CHECK(owner);
+    auto p = owner.get();
+    // Hold the contour phase constant while comparing key count and age.
+    UINT epoch = 0;
+    auto frame = [&](UINT keys, UINT age) {
+      return Stage(p, keys, 3000 - age, 3000, ++epoch);
+    };
+    auto light = [](const Pixels& image) {
+      unsigned sum = 0;
+      for (size_t i = 3; i < image.size(); i += 4) sum += image[i];
+      return sum;
+    };
+    const auto idle = frame(0, 0);
+    CHECK(delay && Visible(idle));
+    CHECK(frame(1, 0) == idle);
+    const auto rising = light(frame(1, 70));
+    const auto one = light(frame(1, 145));
+    const auto three = light(frame(3, 145));
+    const auto peak = frame(6, 145);
+    CHECK(light(idle) < rising && rising < one && one < three && three < light(peak));
+    CHECK(peak == frame(64, 145));
+    CHECK(delay && !Visible(peak, 72, 24, 88, 40));
+    // Each ray must cross a continuous bright band with translucent edges.
+    // Separate radial bars leave gaps or hard opaque strokes.
+    for (unsigned i = 0; i < 96; ++i) {
+      const float angle = 6.2831853f * i / 96;
+      int brightest = 0, soft = 0;
+      for (int r = 10; r <= 30; ++r) {
+        const int x = int(80 + r * std::cos(angle));
+        const int y = int(32 + r * std::sin(angle));
+        const int alpha = peak[4 * (x + 160 * y) + 3];
+        brightest = (std::max)(brightest, alpha);
+        if (alpha > 2 && alpha < 96) ++soft;
+      }
+      CHECK(brightest >= 100 && brightest < 236 && soft >= 3);
+    }
+    const auto fading = light(frame(3, 870));
+    CHECK(light(idle) < fading && fading < three && frame(4, 1400) == idle);
+    // A repeated snapshot must not charge the halo a second time.
+    const auto live = frame(1, 145);
+    CHECK(Stage(p, 1, 3000, 3000, epoch) == live);
+    CHECK(frame(0, 0) == idle && delay);
+    const auto later = Stage(p, 0, 3000, 3900, epoch);
+    CHECK(delay && Visible(later));
+    int changed = 0;
+    for (size_t i = 3; i < later.size(); i += 4)
+      changed += (later[i] > 30) != (idle[i] > 30);
+    CHECK(changed > 40); // Contour motion, independent of the color shift.
+    std::cout << "PASS flowing halo, soft contour, idle motion, attack, cap and release\n";
   }
   void Wake() {
     auto files = minimal;
@@ -410,6 +465,7 @@ int wmain(int argc, wchar_t** argv) {
     CHECK(module);
     Test test(module);
     test.Threshold();
+    test.Halo();
     test.Wake();
     test.RowMeter();
     CheckNotePlans();

@@ -192,6 +192,7 @@ class Scene {
   std::array<nova_bitmap::Image, N> images{};
   std::array<ComPtr<ID2D1Bitmap>, N + 1> maps;
   ComPtr<ID2D1LinearGradientBrush> gradient;
+  ComPtr<ID2D1Bitmap> halo;
   std::array<NoteGlyph, NotePlan::Count> notes;
   ComPtr<ID2D1RenderTarget> cached;
   struct Point {
@@ -311,6 +312,7 @@ class Scene {
             palette.Get(), &next)))
       return false;
     gradient = next;
+    halo.Reset();
     notes = {};
     maps.swap(fresh);
     cached = rt;
@@ -450,7 +452,7 @@ class Scene {
   float Attenuation(float x, float y) const {
     float alpha = 1;
     for (auto& op : spec.ops) {
-      if (op.name != "pulse")
+      if (op.name != "pulse" && op.name != "halo")
         continue;
       auto& a = op.args;
       alpha *= .18f + .82f * Ease((hypotf(x - a[0], y - a[1]) - a[2] * .84f) /
@@ -576,6 +578,94 @@ class Scene {
       p.line(a[0] + r * co, a[1] + r * si, a[0] + (r + h) * co,
              a[1] + (r + h) * si, .93f, j % 3 ? 0xffe9a7 : 0x9dfaff, strength);
     }
+  }
+
+  // Add smooth, finite contributions from recent keys. This is a function
+  // of input times, not the number of paints. Multiple keys may share a
+  // snapshot; the cap also bounds bursts after skipped frames.
+  float HaloLight(const Params& a, Tick now) const {
+    const float release = a[3] * .001f;
+    const float attack = (std::min)(.145f, release * .35f);
+    float light = 0;
+    for (unsigned j = 0; j < time.count && j < time.key_times.size(); ++j) {
+      const float age = Age(now, time.key_times[(time.count - j) % time.key_times.size()]);
+      if (age >= release) break;
+      light += .23f * Ease(age / attack) * (1 - Ease((age - attack) / (release - attack)));
+      if (light >= 1) break;
+    }
+    return (a[4] + (a[5] - a[4]) * Clamp(light)) * .01f;
+  }
+
+  void Halo(PaintTools p, const Params& a, float sec, Tick now) {
+    // Normalize the radius to 50 texels. Precompute polar coordinates once
+    // for the process so a moving contour only needs 128 angular samples.
+    constexpr unsigned side = 176, samples = 128;
+    constexpr float base = 50.f;
+    struct Polar {
+      struct Pixel { unsigned short radius, angle; };
+      std::array<Pixel, side * side> data;
+      Polar() {
+        for (unsigned i = 0; i < data.size(); ++i) {
+          const float x = (i % side) + .5f - side * .5f;
+          const float y = (i / side) + .5f - side * .5f;
+          data[i] = {static_cast<unsigned short>(256 * sqrtf(x * x + y * y)),
+                     static_cast<unsigned short>((atan2f(y, x) / tau + .5f) * samples * 256)};
+        }
+      }
+    };
+    static const Polar polar;
+    std::array<float, samples + 1> edge, flow;
+    for (unsigned i = 0; i < samples; ++i) {
+      const float u = tau * (float(i) / samples - .5f);
+      edge[i] = base + 8.3f + 4.2f * sinf(4 * u + 1.83f * sec) +
+                2.3f * sinf(7 * u - 1.53f * sec) + 1.2f * cosf(2 * u - .82f * sec);
+      flow[i] = .86f + .14f * sinf(3 * u - 1.35f * sec);
+    }
+    edge[samples] = edge[0];
+    flow[samples] = flow[0];
+
+    // Use the moving boundary to shape a broad fade, not a separate stroke.
+    // Start just inside the contour and blend out into the background.
+    std::array<BYTE, side * side> alpha{};
+    for (unsigned i = 0; i < alpha.size(); ++i) {
+      const auto pixel = polar.data[i];
+      const float d = pixel.radius / 256.f;
+      if (d >= side * .5f) continue;
+      if (d < 39.f) {
+        alpha[i] = 9;
+        continue;
+      }
+      const unsigned j = (pixel.angle >> 8) % samples;
+      const float t = (pixel.angle & 255) / 256.f;
+      const float z = d - (edge[j] + (edge[j + 1] - edge[j]) * t);
+      const float intensity = flow[j] + (flow[j + 1] - flow[j]) * t;
+      const float fill = .035f + .7f * Ease((d - 39.f) / 13.f) * intensity;
+      const float feather = 1 - Ease((z + 5.f) / 24.f);
+      alpha[i] = BYTE(255 * fill * feather + .5f);
+    }
+    if (!halo) {
+      const auto props = D2D1::BitmapProperties(
+          D2D1::PixelFormat(DXGI_FORMAT_A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+      if (FAILED(p.t->CreateBitmap(D2D1::SizeU(side, side), alpha.data(), side, props, &halo)))
+        return;
+    } else if (FAILED(halo->CopyFromMemory(nullptr, alpha.data(), side))) {
+      return;
+    }
+    const float x = float(a[0]), y = float(a[1]), scale = a[2] / base;
+    const float angle = .58f + .46f * sec;
+    const float dx = scale * 58 * cosf(angle), dy = scale * 58 * sinf(angle);
+    gradient->SetStartPoint(Point2F(x - dx, y - dy));
+    gradient->SetEndPoint(Point2F(x + dx, y + dy));
+    gradient->SetOpacity(HaloLight(a, now));
+    const float half = side * .5f * scale;
+    const auto bounds = RectF(x - half, y - half, x + half, y + half);
+    // FillOpacityMask requires aliased geometry. Restore the render state
+    // immediately so subsequent decorations retain their antialiasing.
+    const auto old = p.t->GetAntialiasMode();
+    p.t->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
+    p.t->FillOpacityMask(halo.Get(), gradient.Get(),
+                         D2D1_OPACITY_MASK_CONTENT_GRAPHICS, &bounds, nullptr);
+    p.t->SetAntialiasMode(old);
   }
   void Field(PaintTools p,
              const Params& a,
@@ -777,6 +867,9 @@ class Scene {
       } else if (op.name == "pulse") {
         Pulse(p, a, time.count, age);
         running |= time.count && age * 1000 < a[3];
+      } else if (op.name == "halo") {
+        Halo(p, a, sec, now);
+        running = true;
       } else if (op.name == "meter") {
         if (RowMeter(op)) continue;
         Meter(p, a, w * .5f, float(a[1]), float(a[3]), time.count,
