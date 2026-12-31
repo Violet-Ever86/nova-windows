@@ -261,6 +261,7 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   BYTE _lpbKeyState[256];
   BOOL _fTestKeyDownPending, _fTestKeyUpPending;
   WPARAM _testKeyDownWParam = 0;
+  LPARAM _testKeyDownLParam = 0;
   ULONGLONG _testKeyDownTick = 0;
   WPARAM _testKeyUpWParam = 0;
   ULONGLONG _testKeyUpTick = 0;

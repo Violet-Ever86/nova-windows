@@ -272,6 +272,8 @@ void WeaselTSF::_ProcessKeyEvent(WPARAM wParam, LPARAM lParam, BOOL* pfEaten) {
 
 STDMETHODIMP WeaselTSF::OnSetFocus(BOOL fForeground) {
   try {
+    if (!fForeground)
+      _fTestKeyDownPending = _fTestKeyUpPending = FALSE;
     _needSurroundingSync = true;
     _hadExternalEdit = false;
     _focusResetPending = true;
@@ -345,7 +347,8 @@ STDMETHODIMP WeaselTSF::OnTestKeyDown(ITfContext* pContext,
     if (*pfEaten) {
       _fTestKeyDownPending = TRUE;
       _testKeyDownWParam = wParam;
-      _testKeyDownTick = now;
+      _testKeyDownLParam = lParam;
+      _testKeyDownTick = ::GetTickCount64();
     }
   } catch (...) {
     if (pfEaten)
@@ -361,9 +364,16 @@ STDMETHODIMP WeaselTSF::OnKeyDown(ITfContext* pContext,
   try {
     _fTestKeyUpPending = FALSE;
     const ULONGLONG now = ::GetTickCount64();
+    // OnTestKeyDown 已经移动了候选。宿主延后确认同一按键时，不可因
+    // 250ms 超时再移一次（末行会跳到下一页）。松键、换键和失焦会撤销
+    // pending；匹配只消费一次，保留长按连发和只发 OnKeyDown 的宿主。
+    const bool sameNavigation =
+        (wParam == VK_UP || wParam == VK_DOWN || wParam == VK_PRIOR ||
+         wParam == VK_NEXT) &&
+        lParam == _testKeyDownLParam && _status.composing;
     const bool matchedPending = _fTestKeyDownPending &&
                                 wParam == _testKeyDownWParam &&
-                                (now - _testKeyDownTick) < 250;
+                                (sameNavigation || (now - _testKeyDownTick) < 250);
     _fTestKeyDownPending = FALSE;
     if (matchedPending) {
       *pfEaten = TRUE;
